@@ -1,6 +1,8 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using IIDXProgressDashboard.Matching;
 using IIDXProgressDashboard.Database;
 using Microsoft.Data.Sqlite;
 
@@ -56,7 +58,7 @@ internal static class DifficultyUpdateStorage
             if (tableId is not null) throw new InvalidDataException("未所有の既存表は名前一致で引き継げません。");
             return (null, null, null);
         }
-        if (tableId is null || state.Version != 1 || state.RankDictionaryVersion != DifficultyParseResult.ContractVersion ||
+        if (tableId is null || state.Version is not (1 or 2) || state.RankDictionaryVersion != DifficultyParseResult.ContractVersion ||
             state.TableCode != table || state.SourceKeys is null || state.SourceChartIds is null || state.OwnedChartIds is null ||
             state.MissingSourceKeys is null || state.RetainedChartIds is null)
             throw new InvalidDataException("未知または不完全な難易度表所有状態です。");
@@ -88,10 +90,20 @@ internal static class DifficultyUpdateStorage
 
     private static void ValidateOwnershipTransition(DifficultyUpdateState? previous, DifficultyUpdateState state, JsonElement snapshot)
     {
-        if (state.Version != 1 || state.RankDictionaryVersion != DifficultyParseResult.ContractVersion ||
+        if (state.Version is not (1 or 2) || state.RankDictionaryVersion != DifficultyParseResult.ContractVersion ||
             state.SourceKeys is null || state.SourceChartIds is null || state.OwnedChartIds is null ||
             state.MissingSourceKeys is null || state.RetainedChartIds is null)
             throw new InvalidDataException("未対応または欠落した所有状態です。");
+        var selections = state.ManualSelections ?? new Dictionary<string, DifficultyManualSelection>();
+        var savedSelections = snapshot.TryGetProperty("manualSelections", out var saved) ? JsonNode.Parse(saved.GetRawText()) : new JsonObject();
+        if (selections.Count > 0 && (state.Version != 2 || snapshot.GetProperty("version").GetInt32() != 2)
+            || !JsonNode.DeepEquals(savedSelections, JsonSerializer.SerializeToNode(selections, DifficultyMatchingAudit.JsonOptions)))
+            throw new InvalidDataException("手動判断の監査版・snapshotと所有状態が一致しません。");
+        if (previous is not null && state.AcceptedGenerationId != previous.AcceptedGenerationId && selections.Count != 0)
+            throw new InvalidDataException("新しい取得世代へ手動判断を引き継げません。");
+        if (previous?.AcceptedGenerationId == state.AcceptedGenerationId && previous.ManualSelections is not null
+            && previous.ManualSelections.Any(p => !selections.TryGetValue(p.Key, out var next) || next != p.Value))
+            throw new InvalidDataException("受理済み手動判断の訂正・消去はこの更新ではできません。");
         var keys = new List<string>();
         var resolved = new HashSet<long>();
         var mapping = previous is null ? new Dictionary<string, long>(StringComparer.Ordinal) : new(previous.SourceChartIds, StringComparer.Ordinal);
@@ -100,10 +112,21 @@ internal static class DifficultyUpdateStorage
             string key = row.GetProperty("source").GetProperty("sourceKey").GetString()
                 ?? throw new InvalidDataException("受理済み元行の識別がありません。");
             keys.Add(key);
+            if (selections.TryGetValue(key, out var selection))
+            {
+                var source = row.GetProperty("source").Deserialize<DifficultySourceRow>(DifficultyMatchingAudit.JsonOptions)!;
+                var candidate = source.Candidate!;
+                if (selection.RecordKey != source.RecordKey || string.IsNullOrWhiteSpace(selection.Note) || string.IsNullOrWhiteSpace(selection.AutomaticEvidence)
+                    || ChartResolver.ManualIncompatibility(new(candidate.Title, candidate.Difficulty, candidate.PlayStyle,
+                        candidate.Tag, snapshot.GetProperty("input").GetProperty("table").GetProperty("level").GetInt32(), candidate.Notes), selection.Chart) is not null)
+                    throw new InvalidDataException("手動判断と原本の譜面条件が一致しません。");
+            }
             var status = (DifficultyRowStatus)row.GetProperty("status").GetInt32();
             if (status == DifficultyRowStatus.Resolved)
             {
                 long chart = row.GetProperty("chartId").GetInt64();
+                if (selections.TryGetValue(key, out var selected) && selected.Chart.ChartId != chart)
+                    throw new InvalidDataException("手動選択先と受理済み譜面が一致しません。");
                 if (chart <= 0 || !resolved.Add(chart)) throw new InvalidDataException("受理済み譜面の識別が競合しています。");
                 mapping[key] = chart;
             }
@@ -117,6 +140,7 @@ internal static class DifficultyUpdateStorage
             !SameSet(state.MissingSourceKeys, missing) || state.SourceChartIds.Count != mapping.Count ||
             mapping.Any(p => !state.SourceChartIds.TryGetValue(p.Key, out var chart) || chart != p.Value))
             throw new InvalidDataException("snapshotと所有・消失・保持集合の世代間の遷移が一致しません。");
+        if (selections.Keys.Except(keys).Any()) throw new InvalidDataException("元行のない手動判断があります。");
     }
 
     internal sealed record Entry(long ChartId, string RankCode, string? Title, string? Difficulty);

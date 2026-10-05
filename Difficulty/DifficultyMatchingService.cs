@@ -17,14 +17,19 @@ public sealed class DifficultyMatchingResult
 {
     public DifficultyParseResult Input { get; }
     public IReadOnlyList<DifficultyMatchedRow> Rows { get; }
+    public IReadOnlyDictionary<string, DifficultyManualSelection> ManualSelections { get; }
     public bool CanPrepareUpdate => Input.IsValid && Input.ReadComplete &&
         Rows.All(r => r.Status is DifficultyRowStatus.Resolved or DifficultyRowStatus.Unresolved);
     public int Count(DifficultyRowStatus status) => Rows.Count(r => r.Status == status);
 
-    internal DifficultyMatchingResult(DifficultyParseResult input, IEnumerable<DifficultyMatchedRow> rows)
+    internal DifficultyMatchingResult(DifficultyParseResult input, IEnumerable<DifficultyMatchedRow> rows,
+        IReadOnlyDictionary<string, DifficultyManualSelection>? manualSelections = null)
     {
         Input = input;
         Rows = Array.AsReadOnly(rows.ToArray());
+        ManualSelections = new System.Collections.ObjectModel.ReadOnlyDictionary<string, DifficultyManualSelection>(
+            manualSelections is null ? new Dictionary<string, DifficultyManualSelection>()
+                : new Dictionary<string, DifficultyManualSelection>(manualSelections, StringComparer.Ordinal));
     }
 }
 
@@ -50,7 +55,8 @@ public sealed class DifficultyMatchingService(DatabaseInitializer database)
 
     // 5-5の反映側は書込トランザクション内で再照合する。単独照合結果は書込許可ではない。
     internal static DifficultyMatchingResult Resolve(DifficultyParseResult input, SqliteConnection connection,
-        SqliteTransaction transaction, CancellationToken token = default)
+        SqliteTransaction transaction, CancellationToken token = default,
+        IReadOnlyDictionary<string, DifficultyManualSelection>? manualSelections = null)
     {
         ArgumentNullException.ThrowIfNull(input);
         token.ThrowIfCancellationRequested();
@@ -74,6 +80,12 @@ public sealed class DifficultyMatchingService(DatabaseInitializer database)
                 var candidate = row.Candidate;
                 resolution = ChartResolver.Resolve(new(candidate.Title, candidate.Difficulty, candidate.PlayStyle,
                     candidate.Tag, input.Table.Level, candidate.Notes, input.Table.SourceName), connection, transaction);
+                if (row.SourceKey is not null && manualSelections?.TryGetValue(row.SourceKey, out var selection) == true)
+                {
+                    if (selection.RecordKey != row.RecordKey || string.IsNullOrWhiteSpace(selection.Note))
+                        throw new InvalidDataException("手動判断と原本の元行が一致しません。");
+                    resolution = ChartResolver.ResolveManual(resolution.Request, selection.Chart, connection, transaction);
+                }
                 diagnostics.AddRange(resolution.Issues.Select(i => new DifficultyDiagnostic(i.Code, i.Detail, row.Ordinal)));
                 status = resolution.IsResolved ? DifficultyRowStatus.Resolved : DifficultyRowStatus.Unresolved;
             }
@@ -100,6 +112,8 @@ public sealed class DifficultyMatchingService(DatabaseInitializer database)
                         "DUPLICATE_CHART", "複数の元行が同じchart_idへ照合されました。表全体を保留します。", rows[i].Source.Ordinal)).ToArray())
                 };
         token.ThrowIfCancellationRequested();
-        return new(input, rows);
+        if (manualSelections?.Keys.Except(rows.Select(r => r.Source.SourceKey)).Any() == true)
+            throw new InvalidDataException("原本にない元行の手動判断があります。");
+        return new(input, rows, manualSelections);
     }
 }

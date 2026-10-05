@@ -11,6 +11,9 @@ public sealed record ExternalSongEvidence(string SourceName, long ExternalSongId
 public sealed record ChartCandidate(long ChartId, string Tag, string Title, string PlayStyle,
     string Difficulty, int? Level, int? TotalNotes, bool SongIsActive, bool ChartIsActive);
 
+/// <summary>候補画面の判断材料。譜面照合・選択snapshotの同一性とは分け、既存監査の形式を維持する。</summary>
+public sealed record ChartCandidateSongInfo(string? Artist, string? VersionName);
+
 /// <summary>Codeはunresolved_imports.reason_code、Detailはreason_detailへ渡す安定した契約。</summary>
 public sealed record ChartResolutionIssue(string Code, string Detail);
 
