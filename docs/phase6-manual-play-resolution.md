@@ -8,7 +8,7 @@
 
 1. 上段で未解決の元行を選ぶ。再試行による同一キー・同一元行の監査記録はまとめて表示する。別キーのプレイはまとめない。
 2. 元データ・保存時の理由・現在の照合根拠を確認する。
-3. 下段で曲名またはtagを検索する。「同じ譜面種別をすべて表示」から、元の曲名表記では検索できない曲も選べる。
+3. 下段で曲名・アーティスト・収録Ver・tagを検索する。候補の曲名の隣にアーティスト・収録Verを表示する。「同じ譜面種別をすべて表示」から、元の曲名表記では検索できない曲も選べる。
 4. 譜面を選択し、判断理由を入力して「選択を確定予定に追加」を押す。上段の確定予定欄で選択結果を確認できる。
 5. 「確定予定を保存」で一括保存する。成功後は通常一覧と開いている履歴・グラフへ新しいsnapshotを反映する。表外の譜面は曲名検索から表示できる。
 
@@ -54,7 +54,7 @@ SP/DP、B/N/H/A/Lは元行から確定する。選択先とのlevel・Notes矛�
 
 ## 実装範囲と検証
 
-一覧には履歴以外のPENDINGも表示するが、難易度表・外部マスター・Session全体の競合は確認用とし、確定不可の理由を表示する。これらは各Providerの受理世代・更新契約に従う処理が必要で、履歴として登録しない。IGNOREDへの変更や一括alias登録も今回の操作には含めない。
+Beta3時点では、難易度表・外部マスター・Session全体の競合は確認用だった。後続の[Phase 5手動関連付け](phase5-manual-difficulty-resolution.md)で、難易度表の照合未解決行から専用画面を開く導線を追加した。難易度表は表の受理世代・更新契約で扱い、履歴として登録しない。取得障害・外部マスター・Session全体の保留、IGNOREDへの変更や一括alias登録は引き続き対象外。
 
 ビルド成功。既存のNuGet互換性・旧コードの警告あり。自動テストは旧履歴・Refluxの手動確定2ケースと、一括確定の対象限定1ケースを実行し成功した。合成入力から未解決行を作り、選択した譜面にスコア・ランプ・BP NULL・日時・オプションが表示Repositoryを通じて反映されることを確認した。読取・選択段階のDB無変更、Notes矛盾の拒否、重複操作と再取込の二重登録防止、元データ保全、同一元行の監査記録の解決も確認した。一括確定では同じソースGUIDの別元行2件だけを登録し、別ソースGUID・別曲名・別譜面の未解決行を残すことを確認した。
 
@@ -66,3 +66,7 @@ dotnet test tests/IIDXProgressDashboard.Tests/IIDXProgressDashboard.Tests.csproj
 全数回帰テスト・実個人DBへの適用・実画面のクリック操作は未実施。表示確認は一覧・グラフで共用する表示Repository/モデルまでである。
 
 関連：[外部ID照合](phase2-followup-external-song-id-matching.md)、[旧履歴取込](phase3-legacy-importer-explained.md)、[Reflux取込](phase4-reflux-session-importer-explained.md)、[Beta表示](phase6-beta-display.md)。
+
+## 2026-10-06追補：候補の曲情報
+
+難易度表と同じ[ChartCandidatePresentation](../Dashboard/ChartCandidatePresentation.cs)でアーティスト・収録Verの列と検索を追加した。`ManualPlayResolution.Review`が候補と同じ読取transactionで取得し、chart_idごとの読取専用`SongInfo`として渡す。欠損・空白は「—」、収録Verは楽曲の初出Verと説明する。表示情報を照合・選択snapshotに混ぜず、監査版・保存検証・DBスキーマは維持する。今回の検証と図は[難易度表側の追補](phase5-manual-difficulty-resolution.md#同日追補候補のアーティスト収録ver表示)を参照する。

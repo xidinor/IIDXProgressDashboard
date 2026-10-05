@@ -122,7 +122,8 @@ public partial class Form1 : Form
     {
         if (loading || importing || settings is null) return;
         var service = new ManualPlayResolution(new DatabaseInitializer(settings.DatabasePath), Path.Combine(settings.Directory, "backups"));
-        using var dialog = new UnresolvedImportDialog(service);
+        var difficultyService = new DifficultyManualResolution(new DatabaseInitializer(settings.DatabasePath), Path.Combine(settings.Directory, "backups"));
+        using var dialog = new UnresolvedImportDialog(service, difficultyService);
         if (dialog.ShowDialog(this) == DialogResult.OK) await LoadDataAsync();
     }
 

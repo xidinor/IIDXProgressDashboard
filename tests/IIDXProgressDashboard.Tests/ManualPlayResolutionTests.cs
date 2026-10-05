@@ -70,7 +70,8 @@ public sealed class ManualPlayResolutionTests
             var path = Path.Combine(directory, "new.db");
             var database = new DatabaseInitializer(path); database.Initialize();
             Execute(path, """
-                INSERT INTO songs(tag,title,normalized_title) VALUES ('selected','Selected Song','SELECTED SONG'),('other','Other','OTHER');
+                INSERT INTO songs(tag,title,normalized_title,artist,version_name) VALUES
+                    ('selected','Selected Song','SELECTED SONG','合成作者','10th style'),('other','Other','OTHER',NULL,'  ');
                 INSERT INTO charts(chart_id,tag,play_style,difficulty,level,total_notes) VALUES
                     (1,'selected','SP','A',11,1000),(2,'other','SP','A',11,900);
                 """);
@@ -98,6 +99,14 @@ public sealed class ManualPlayResolutionTests
             Assert.Null(review.BlockedReason);
             // 閲覧・選択だけで終了するキャンセル経路はDBを書き換えない。
             var selected = review.Charts.Single(c => c.ChartId == 1);
+            Assert.Equal("合成作者", review.SongInfo![selected.ChartId].Artist);
+            Assert.Equal("10th style", review.SongInfo[selected.ChartId].VersionName);
+            Assert.True(ChartCandidatePresentation.Matches(selected, review.SongInfo[selected.ChartId], "合成作者"));
+            // 旧DB等で曲の表示情報が未取得でも候補と手動確定を維持し、不明値は同じ表示に揃える。
+            var missing = review.Charts.Single(c => c.ChartId == 2);
+            Assert.Null(review.SongInfo[missing.ChartId].Artist);
+            var missingCells = ChartCandidatePresentation.Cells(missing, review.SongInfo[missing.ChartId], "Notes不一致");
+            Assert.Equal("—", missingCells[1]); Assert.Equal("—", missingCells[2]);
             Assert.Equal(beforeRead, File.ReadAllBytes(path));
             Assert.Empty(new DashboardRepository(path).Read().Charts.Single(c => c.ChartId == 1).History);
             // Notes矛盾の候補を選んでも保存を開始せず、無変更のまま拒否する。

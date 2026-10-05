@@ -1,5 +1,6 @@
 using IIDXProgressDashboard.Import;
 using IIDXProgressDashboard.Matching;
+using IIDXProgressDashboard.Difficulty;
 
 namespace IIDXProgressDashboard.Dashboard;
 
@@ -7,10 +8,12 @@ namespace IIDXProgressDashboard.Dashboard;
 public sealed class UnresolvedImportDialog : Form
 {
     private readonly ManualPlayResolution service;
+    private readonly DifficultyManualResolution? difficultyService;
+    private readonly Button resolveDifficulty = new() { Text = "難易度表の関連付けを確認", AutoSize = true, Enabled = false };
     private readonly DataGridView pending = Form1.NewGrid();
     private readonly DataGridView candidates = Form1.NewGrid();
     private readonly TextBox detail = new() { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, Dock = DockStyle.Fill };
-    private readonly TextBox search = new() { Width = 260, PlaceholderText = "候補の曲名・tagで検索" };
+    private readonly TextBox search = new() { Width = 360, PlaceholderText = "曲名・アーティスト・収録Ver・tagで検索" };
     private readonly TextBox note = new() { Width = 360, PlaceholderText = "この譜面と判断した理由（必須）" };
     private readonly Button choose = new() { Text = "選択を確定予定に追加", AutoSize = true, Enabled = false };
     private readonly Button chooseBulk = new() { Text = "同じ取込元・曲名・譜面を一括選択", AutoSize = true, Enabled = false };
@@ -23,9 +26,10 @@ public sealed class UnresolvedImportDialog : Form
     private int generation;
     private bool saving;
 
-    public UnresolvedImportDialog(ManualPlayResolution service)
+    public UnresolvedImportDialog(ManualPlayResolution service, DifficultyManualResolution? difficultyService = null)
     {
         this.service = service;
+        this.difficultyService = difficultyService;
         Text = "未解決行の確認・手動確定";
         Size = new Size(1200, 900); MinimumSize = new Size(1000, 700);
         StartPosition = FormStartPosition.CenterParent;
@@ -45,12 +49,12 @@ public sealed class UnresolvedImportDialog : Form
         layout.Controls.Add(candidates, 0, 4);
         var action = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = true };
         var remove = new Button { Text = "この行の確定予定を取消", AutoSize = true };
-        action.Controls.AddRange([note, choose, chooseBulk, remove]); layout.Controls.Add(action, 0, 5);
+        action.Controls.AddRange([note, choose, chooseBulk, remove, resolveDifficulty]); layout.Controls.Add(action, 0, 5);
         var footer = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = true };
         footer.Controls.AddRange([save, cancel, information]); layout.Controls.Add(footer, 0, 6); Controls.Add(layout);
         CancelButton = cancel;
         foreach (var name in new[] { "ID", "取込元", "種別", "元曲名", "譜面", "保留理由", "確定予定" }) pending.Columns.Add(name, name);
-        foreach (var name in new[] { "曲名", "tag", "譜面", "☆", "Notes", "活動状態", "確認結果" }) candidates.Columns.Add(name, name);
+        ChartCandidatePresentation.AddColumns(candidates);
         pending.SelectionChanged += async (_, _) => await ReviewSelectionAsync();
         candidates.SelectionChanged += (_, _) => UpdateSelection();
         note.TextChanged += (_, _) => UpdateSelection();
@@ -64,6 +68,12 @@ public sealed class UnresolvedImportDialog : Form
             decisions.Remove(review.Row.Id); bulkIds.Remove(review.Row.Id); UpdateStagedRows();
         };
         save.Click += async (_, _) => await SaveAsync();
+        resolveDifficulty.Click += (_, _) =>
+        {
+            if (difficultyService is null || pending.CurrentRow?.Tag is not PendingImport row) return;
+            using var dialog = new DifficultyResolutionDialog(difficultyService, row);
+            if (dialog.ShowDialog(this) == DialogResult.OK) { DialogResult = DialogResult.OK; Close(); }
+        };
         FormClosing += (_, e) => { if (saving) e.Cancel = true; else generation++; };
         Shown += async (_, _) => await LoadPendingAsync();
     }
@@ -88,6 +98,7 @@ public sealed class UnresolvedImportDialog : Form
     {
         var current = ++generation;
         review = null; choose.Enabled = false; chooseBulk.Enabled = false; candidates.Rows.Clear(); note.Clear();
+        UpdateSelection();
         if (pending.CurrentRow?.Tag is not PendingImport row) return;
         detail.Text = "元行を確認中…";
         try
@@ -111,12 +122,12 @@ public sealed class UnresolvedImportDialog : Form
         candidates.Rows.Clear();
         if (review?.Request is not { } request) { UpdateSelection(); return; }
         var query = search.Text.Trim();
-        foreach (var chart in review.Charts.Where(c => c.Title.Contains(query, StringComparison.CurrentCultureIgnoreCase)
-            || c.Tag.Contains(query, StringComparison.OrdinalIgnoreCase)))
+        foreach (var chart in review.Charts)
         {
+            var info = review.SongInfo?.GetValueOrDefault(chart.ChartId);
+            if (!ChartCandidatePresentation.Matches(chart, info, query)) continue;
             var error = ManualPlayResolution.Incompatibility(request, chart);
-            var row = candidates.Rows[candidates.Rows.Add(chart.Title, chart.Tag, chart.PlayStyle + chart.Difficulty,
-                chart.Level, chart.TotalNotes, chart.SongIsActive && chart.ChartIsActive ? "通常" : "非アクティブ", error ?? "選択可能")];
+            var row = candidates.Rows[candidates.Rows.Add(ChartCandidatePresentation.Cells(chart, info, error))];
             row.Tag = chart;
             if (error is not null) row.DefaultCellStyle.ForeColor = Color.Gray;
         }
@@ -126,6 +137,8 @@ public sealed class UnresolvedImportDialog : Form
 
     private void UpdateSelection()
     {
+        resolveDifficulty.Enabled = !saving && decisions.Count == 0 && difficultyService is not null
+            && pending.CurrentRow?.Tag is PendingImport { Source: "DIFFICULTY_TABLE", Entity: "DIFFICULTY_TABLE_ENTRY" };
         choose.Enabled = !saving && review?.BlockedReason is null && review?.Request is { } request
             && candidates.CurrentRow?.Tag is ChartCandidate chart && !string.IsNullOrWhiteSpace(note.Text)
             && ManualPlayResolution.Incompatibility(request, chart) is null;
@@ -168,6 +181,7 @@ public sealed class UnresolvedImportDialog : Form
                 gridRow.Cells[6].Value = decisions.TryGetValue(row.Id, out var d) ? $"{d.Chart.Title} [{d.Chart.Tag}] {d.Chart.PlayStyle}{d.Chart.Difficulty}" : "";
         save.Enabled = !saving && decisions.Count > 0;
         information.Text = $"確定予定 {decisions.Count}件。保存するまでDBへ反映されません。";
+        UpdateSelection();
     }
 
     private async Task SaveAsync()
