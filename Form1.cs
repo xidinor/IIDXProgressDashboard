@@ -54,8 +54,6 @@ public partial class Form1 : Form
         layout.RowStyles.Add(new(SizeType.AutoSize)); layout.RowStyles.Add(new(SizeType.Percent, 100)); layout.RowStyles.Add(new(SizeType.AutoSize));
         var split = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal, Size = new Size(1200, 700), SplitterDistance = 280 };
         ConfigureGrid(dgvStats); dgvStats.Dock = DockStyle.Fill;
-        // 見出しの文字色（選択中のPred種類）を反映するため、OSの見出しスタイルを使わない。
-        chartsGrid.EnableHeadersVisualStyles = false;
         split.Panel1.Controls.Add(dgvStats); split.Panel2.Controls.Add(chartsGrid);
         layout.Controls.Add(toolbar, 0, 0); layout.Controls.Add(split, 0, 1); layout.Controls.Add(status, 0, 2); Controls.Add(layout);
         foreach (var box in new[] { cmbPredKind, bandWidth, platform })
@@ -228,12 +226,12 @@ public partial class Form1 : Form
             row.Cells[0].Style.ForeColor = Color.RoyalBlue;
             if (chart.ChartId == selectedId) chartsGrid.CurrentCell = row.Cells[0];
         }
-        // 選択中のPred種類は列を増やさず、E/N/Hの見出しを曲名と同じ色にして示す。
+        // 選択中のPred種類は列を増やさず、選択していない種類の数値を薄いグレーにして示す。
         foreach (var kind in Enum.GetValues<PredKind>())
         {
             var column = chartsGrid.Columns[PredColumn + (int)kind];
             column.DefaultCellStyle.Format = "0.00";
-            column.HeaderCell.Style.ForeColor = kind == Kind ? Color.RoyalBlue : SystemColors.ControlText;
+            column.DefaultCellStyle.ForeColor = kind == Kind ? SystemColors.ControlText : Color.DarkGray;
         }
         var predText = snapshot.PredImport is { } import
             ? $"Pred：取込#{import.ImportRunId}（{LocalTime(import.CompletedAt)}）"
