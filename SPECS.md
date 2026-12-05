@@ -22,7 +22,7 @@ flowchart LR
 - 曲の識別は`songs.tag`、譜面の内部識別は`charts.chart_id`。外部との標準的な譜面識別は`(tag, play_style, difficulty)`で一意とする。SP/DPとB/N/H/A/Lを区別し、曲名、level、Notesを内部IDにしない。履歴の取得・集計は`chart_id`単位。
 - `play_history`には実プレイのスコア、ランプ、BP、日時、取得できた当時のlevel・Notesとオプション等を保存する。不明な任意項目はNULLとし、BP 0とは区別する。元データは`raw_data`に保全し、通常の集計には変換済み列を使う。
 - 再計算可能な最高ランプ、ベストスコア、最小BP、最終日時、回数、Score Rate、DJ LEVELと進捗は初期実装で永続化しない。元の実スコアと当時Notesを書き換えない。
-- DDLの正本は[001_initial.sql](Database/Migrations/001_initial.sql)、[002_external_song_ids.sql](Database/Migrations/002_external_song_ids.sql)、[003_song_availability.sql](Database/Migrations/003_song_availability.sql)。`schema_migrations`で版を管理する。SQLite外部キーは接続ごとに有効化し、SQL値にはパラメーターを使う。スキーマと変更・復旧の説明は[Phase 1](docs/phase1.md)を参照。
+- DDLの正本は[001_initial.sql](Database/Migrations/001_initial.sql)、[002_external_song_ids.sql](Database/Migrations/002_external_song_ids.sql)、[003_song_availability.sql](Database/Migrations/003_song_availability.sql)、[004_cpi_pred.sql](Database/Migrations/004_cpi_pred.sql)。`schema_migrations`で版を管理する。SQLite外部キーは接続ごとに有効化し、SQL値にはパラメーターを使う。スキーマと変更・復旧の説明は[Phase 1](docs/phase1.md)を参照。
 - `external_song_ids`は既存tagへの補助対応であり、内部song_idを新設しない。IDが変わっても保存済み履歴を自動付替えしない。
 
 ### ランプと未プレイ

@@ -21,8 +21,8 @@ public sealed class DatabaseTests : IDisposable
         using var reopened = Database.OpenConnection();
         Assert.Equal(1L, Scalar(reopened, "PRAGMA foreign_keys;"));
         Assert.Equal(1L, Scalar(reopened, "SELECT COUNT(*) FROM schema_migrations WHERE version=1;"));
-        Assert.Equal(11L, Scalar(reopened, "SELECT COUNT(*) FROM sqlite_schema WHERE type='table';"));
-        Assert.Equal(3L, Scalar(reopened, "SELECT COUNT(*) FROM schema_migrations;"));
+        Assert.Equal(13L, Scalar(reopened, "SELECT COUNT(*) FROM sqlite_schema WHERE type='table';"));
+        Assert.Equal(4L, Scalar(reopened, "SELECT COUNT(*) FROM schema_migrations;"));
         Assert.Equal(2L, Scalar(reopened, "SELECT COUNT(*) FROM play_history;"));
         Assert.Equal(1L, Scalar(reopened, "SELECT COUNT(*) FROM play_history WHERE miss_count IS NULL;"));
         Assert.Equal(1L, Scalar(reopened, "SELECT COUNT(*) FROM play_history WHERE miss_count=0;"));
@@ -120,7 +120,7 @@ public sealed class DatabaseTests : IDisposable
         // 失敗原因を除去すると、同じ接続で初期化をやり直せることを確認する。
         Execute(connection, "DROP VIEW temp.songs;");
         new MigrationRunner().Run(connection);
-        Assert.Equal(3L, Scalar(connection, "SELECT COUNT(*) FROM schema_migrations;"));
+        Assert.Equal(4L, Scalar(connection, "SELECT COUNT(*) FROM schema_migrations;"));
     }
 
     [Theory]
@@ -134,7 +134,7 @@ public sealed class DatabaseTests : IDisposable
         Seed(connection);
         new MigrationRunner().Run(connection);
         new MigrationRunner().Run(connection);
-        Assert.Equal(3L, Scalar(connection, "SELECT MAX(version) FROM schema_migrations;"));
+        Assert.Equal(4L, Scalar(connection, "SELECT MAX(version) FROM schema_migrations;"));
         Assert.Equal(2L, Scalar(connection, "SELECT COUNT(*) FROM play_history WHERE chart_id=1;"));
         var backupPath = Assert.Single(Directory.GetFiles(directory, "*.bak"));
         using var backup = new SqliteConnection($"Data Source={backupPath};Mode=ReadOnly;Pooling=False");
@@ -163,7 +163,7 @@ public sealed class DatabaseTests : IDisposable
         Assert.Single(Directory.GetFiles(directory, "*.bak"));
         Execute(connection, "DROP TRIGGER temp.fail_version;");
         new MigrationRunner().Run(connection);
-        Assert.Equal(3L, Scalar(connection, "SELECT MAX(version) FROM schema_migrations;"));
+        Assert.Equal(4L, Scalar(connection, "SELECT MAX(version) FROM schema_migrations;"));
     }
 
     [Theory]
