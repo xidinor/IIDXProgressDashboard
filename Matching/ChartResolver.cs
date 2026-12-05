@@ -6,8 +6,18 @@ using System.Text.Json;
 namespace IIDXProgressDashboard.Matching;
 
 /// <summary>過去履歴用の照合。非アクティブも含め、一意性と入力の整合性が揃う場合だけIDを返す。</summary>
+/// <remarks>
+/// INFINITASの履歴（<see cref="InfinitasSourceNames"/>）だけは、同名の複数tagを
+/// 「INFINITAS収録・有効で、指定譜面が有効な曲」が1つに絞れる場合に限ってその曲へ決める。
+/// 譜面改定で旧tag（無効）と現行tagが並ぶ曲、AC版とINFINITAS旧譜面が別tagの曲を想定する。
+/// 1曲だけに一致する場合は従来どおり非アクティブ・INF未収録も候補にする（削除曲の旧履歴のため）。
+/// </remarks>
 public sealed class ChartResolver
 {
+    /// <summary>INFINITASのプレイとして扱う入力元。ImporterがSourceNameに設定する値。</summary>
+    public static IReadOnlyList<string> InfinitasSourceNames { get; } = Array.AsReadOnly(new[]
+        { Import.LegacyInfinitasLogImporter.SourceSystem, Import.RefluxSessionTsvImporter.SourceSystem });
+
     private readonly DatabaseInitializer database;
 
     public ChartResolver(DatabaseInitializer database) =>
@@ -170,8 +180,16 @@ public sealed class ChartResolver
         else
         {
             if (tags.Count == 0) return Fail("SONG_NOT_FOUND", "タイトル・対象aliasに一致する曲がありません。");
-            if (tags.Count > 1) return Fail("AMBIGUOUS_SONG", "複数tagに一致するため自動決定できません。");
-            tag = tags[0];
+            var distinct = tags.Distinct(StringComparer.Ordinal).ToArray();
+            if (distinct.Length > 1)
+            {
+                // 曖昧さの解消はINFINITAS入力だけに限定し、level/Notesや活動状態だけでは間引かない方針を他入力では維持する。
+                var preferred = request.SourceName is not null && InfinitasSourceNames.Contains(request.SourceName, StringComparer.Ordinal)
+                    ? PreferInfinitas(connection, transaction, distinct, style, difficulty) : null;
+                if (preferred is null) return Fail("AMBIGUOUS_SONG", "複数tagに一致するため自動決定できません。");
+                tag = preferred;
+            }
+            else tag = distinct[0];
         }
         var chart = candidates.SingleOrDefault(c => c.Tag == tag);
         if (chart is null) return Fail("CHART_NOT_FOUND", "確定したtagに指定譜面が存在しません。");
@@ -180,6 +198,29 @@ public sealed class ChartResolver
         if (request.TotalNotes.HasValue && chart.TotalNotes.HasValue && request.TotalNotes != chart.TotalNotes)
             issues.Add(new("NOTES_MISMATCH", $"入力notes={request.TotalNotes}、マスターnotes={chart.TotalNotes}。"));
         return Result(issues.Count == 0 ? chart.ChartId : null);
+    }
+
+    // 同名tagのうち、INFINITAS収録（in_inf=1）・曲が有効・指定譜面が有効なものがちょうど1つなら返す。
+    // 収録情報が未取得（NULL）の曲は選ばない。0件・複数件なら曖昧のまま（推測で決めない）。
+    private static string? PreferInfinitas(SqliteConnection connection, SqliteTransaction transaction,
+        IReadOnlyList<string> tags, string style, string difficulty)
+    {
+        var eligible = new List<string>();
+        foreach (var tag in tags)
+        {
+            using var query = connection.CreateCommand();
+            query.Transaction = transaction;
+            query.CommandText = """
+                SELECT 1 FROM songs s JOIN charts c ON c.tag=s.tag
+                WHERE s.tag=$tag AND s.is_active=1 AND s.in_inf=1
+                  AND c.play_style=$style AND c.difficulty=$difficulty AND c.is_active=1;
+                """;
+            query.Parameters.AddWithValue("$tag", tag);
+            query.Parameters.AddWithValue("$style", style);
+            query.Parameters.AddWithValue("$difficulty", difficulty);
+            if (query.ExecuteScalar() is not null) eligible.Add(tag);
+        }
+        return eligible.Count == 1 ? eligible[0] : null;
     }
 
     /// <summary>人が確認した元行だけの選択。自動照合の候補・矛盾も判断記録に残す。</summary>

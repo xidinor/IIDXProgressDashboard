@@ -254,6 +254,50 @@ public sealed class ChartResolverTests : IDisposable
         command.ExecuteNonQuery();
     }
 
+    [Fact]
+    public void InfinitasSourcesPreferTheSingleActiveInfinitasTagAmongSameTitles()
+    {
+        // 譜面改定の旧tag（無効・収録未取得）と現行tag、AC版とINF旧譜面の別tag、両方INF収録の二重tag、INF削除曲。
+        Execute("""
+            INSERT INTO songs(tag,title,normalized_title,is_active,in_ac,in_inf) VALUES
+            ('doitdoit','Do it!! Do it!!','DO IT!! DO IT!!',0,NULL,NULL),('doit_emp','Do it!! Do it!!','DO IT!! DO IT!!',1,1,1),
+            ('deeproar','DEEP ROAR','DEEP ROAR',1,0,1),('dproar30','DEEP ROAR','DEEP ROAR',1,1,0),
+            ('_uen','uen','UEN',1,1,1),('uen','uen','UEN',1,1,1),
+            ('gone','Gone Song','GONE SONG',1,1,0),
+            ('nullold','Null Song','NULL SONG',1,NULL,NULL),('nullnew','Null Song','NULL SONG',1,NULL,NULL);
+            INSERT INTO charts(tag,play_style,difficulty,level,total_notes,is_active) VALUES
+            ('doitdoit','SP','H',10,816,0),('doit_emp','SP','H',10,816,1),
+            ('deeproar','SP','A',9,976,1),('dproar30','SP','A',11,1387,1),
+            ('_uen','SP','A',12,1547,1),('uen','SP','A',12,1547,1),
+            ('gone','SP','A',10,900,1),('nullold','SP','A',10,900,1),('nullnew','SP','A',10,900,1);
+            """);
+        long ChartId(string tag, string difficulty) => (long)Scalar($"SELECT chart_id FROM charts WHERE tag='{tag}' AND play_style='SP' AND difficulty='{difficulty}';")!;
+
+        foreach (var source in ChartResolver.InfinitasSourceNames)
+        {
+            Assert.Equal(ChartId("doit_emp", "H"), Resolver.Resolve(new("Do it!! Do it!!", "SPH", Level: 10, TotalNotes: 816, SourceName: source)).ChartId);
+            Assert.Equal(ChartId("deeproar", "A"), Resolver.Resolve(new("DEEP ROAR", "SPA", Level: 9, TotalNotes: 976, SourceName: source)).ChartId);
+            // 絞り込んだ曲でもlevel/Notesの矛盾は確定しない（AC改訂版の値ならINF旧譜面へ寄せない）。
+            AssertFailure(new("DEEP ROAR", "SPA", Level: 11, SourceName: source), "LEVEL_MISMATCH");
+            // INF収録が複数・収録未取得だけの場合は推測しない。
+            AssertFailure(new("uen", "SPA", SourceName: source), "AMBIGUOUS_SONG");
+            AssertFailure(new("Null Song", "SPA", SourceName: source), "AMBIGUOUS_SONG");
+            // 1曲だけに一致するINF削除曲は従来どおり照合できる（旧履歴のため）。
+            Assert.Equal(ChartId("gone", "A"), Resolver.Resolve(new("Gone Song", "SPA", SourceName: source)).ChartId);
+        }
+        // INFINITAS以外の入力・出典なしは、従来どおり同名複数tagを曖昧とする。
+        AssertFailure(new("Do it!! Do it!!", "SPH"), "AMBIGUOUS_SONG");
+        AssertFailure(new("DEEP ROAR", "SPA", SourceName: "reflux"), "AMBIGUOUS_SONG");
+    }
+
+    private object? Scalar(string sql)
+    {
+        using var connection = Database.OpenConnection();
+        using var query = connection.CreateCommand();
+        query.CommandText = sql;
+        return query.ExecuteScalar();
+    }
+
     private ChartResolution AssertFailure(ChartResolutionRequest request, string code)
     {
         var result = Resolver.Resolve(request);
