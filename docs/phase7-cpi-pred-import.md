@@ -72,7 +72,7 @@ dotnet artifacts/beta-preview/IIDXProgressDashboard.dll --import-pred <保存し
 ## 検証範囲
 
 - CSVの読取規則は、同じ手順をPythonで実装し、実際の`data.js`（4,172行）でPython標準のcsvモジュールと全行一致を確認した。
-- 利用者環境（2026-12-06）：テスト584件のうち、合成入力テストの期待値誤り1件（SQLのNULLは`ExecuteScalar`で`DBNull.Value`になる）を修正。修正後の再実行結果は利用者の確認待ち。
+- 利用者環境（2026-12-06）：テスト584件のうち、合成入力テストの期待値誤り1件（SQLのNULLは`ExecuteScalar`で`DBNull.Value`になる）を修正し、再実行で584件すべて成功。
 - 利用者の実DBで`--import-pred`を実行：read=4172、matched=4172、unmatched=0、別名登録316件、登録見送り10件。
 
 ## 次の工程
