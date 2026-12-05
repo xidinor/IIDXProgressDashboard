@@ -290,6 +290,61 @@ public sealed class ChartResolverTests : IDisposable
         AssertFailure(new("DEEP ROAR", "SPA", SourceName: "reflux"), "AMBIGUOUS_SONG");
     }
 
+    [Fact]
+    public void InfinitasSourcesUseLooseTitleKeyOnlyWhenTheExactKeyMisses()
+    {
+        // 記号・ダイアクリティカルマーク・空白の差。文字自体の置換（BLO§OM→BLOSSOM）は扱わない。
+        Execute("""
+            INSERT INTO songs(tag,title,normalized_title,in_ac,in_inf) VALUES
+            ('lvshine','LOVE♡SHINE','LOVE♡SHINE',1,1),('praludim','Präludium','PRÄLUDIUM',1,1),
+            ('anisakis','Anisakis-somatic mutation type "Forza"-','X',1,1),('blossom','BLO§OM','BLO§OM',1,1),
+            ('twin_a','A-B','A-B',1,1),('twin_b','A B','A B',1,1);
+            INSERT INTO charts(tag,play_style,difficulty,level,total_notes) VALUES
+            ('lvshine','SP','H',8,800),('praludim','SP','A',10,1000),('anisakis','SP','H',10,1089),
+            ('blossom','SP','H',8,700),('twin_a','SP','A',9,900),('twin_b','SP','A',9,900);
+            """);
+        long ChartId(string tag, string difficulty) => (long)Scalar($"SELECT chart_id FROM charts WHERE tag='{tag}' AND play_style='SP' AND difficulty='{difficulty}';")!;
+        const string reflux = "REFLUX_SESSION_TSV", legacy = "LEGACY_INFINITAS_LOG";
+
+        var shine = Resolver.Resolve(new("LOVE SHINE", "SPH", Level: 8, TotalNotes: 800, SourceName: reflux));
+        Assert.Equal(ChartId("lvshine", "H"), shine.ChartId);
+        Assert.Contains(shine.TitleEvidence, e => e.SourceName == ChartResolver.LooseTitleSource && e.Tag == "lvshine");
+        Assert.Equal(ChartId("praludim", "A"), Resolver.Resolve(new("Praludium", "SPA", SourceName: legacy)).ChartId);
+        // 旧履歴の指定tagが、空白の違いで曲名候補に含まれなかった行も確定できる。
+        Assert.Equal(ChartId("anisakis", "H"), Resolver.Resolve(new("Anisakis -somatic mutation type\"Forza\"-", "SPH",
+            Tag: "anisakis", SourceName: legacy)).ChartId);
+        // 緩いキーでもlevel/Notesの矛盾は確定しない。複数一致は曖昧。文字置換は対象外。
+        AssertFailure(new("LOVE SHINE", "SPH", Level: 9, SourceName: reflux), "LEVEL_MISMATCH");
+        AssertFailure(new("A/B", "SPA", SourceName: reflux), "AMBIGUOUS_SONG");
+        AssertFailure(new("BLOSSOM", "SPH", SourceName: reflux), "SONG_NOT_FOUND");
+        // INFINITAS以外の入力・出典なしでは使わない。
+        AssertFailure(new("LOVE SHINE", "SPH"), "SONG_NOT_FOUND");
+        AssertFailure(new("LOVE SHINE", "SPH", SourceName: "reflux"), "SONG_NOT_FOUND");
+    }
+
+    [Fact]
+    public void SameTitleDifferentInfinitasSongsNeedExactLevelAndNotes()
+    {
+        // SHOOTING STAR：10th style初出と33 Sparkle Shower初出の別曲。どちらもINF収録。
+        Execute("""
+            INSERT INTO songs(tag,title,normalized_title,in_ac,in_inf) VALUES
+            ('shotstar','SHOOTING STAR','SHOOTING STAR',1,1),('shoot_rg','SHOOTING STAR','SHOOTING STAR',1,1);
+            INSERT INTO charts(tag,play_style,difficulty,level,total_notes) VALUES
+            ('shotstar','SP','A',9,1146),('shoot_rg','SP','A',10,1228);
+            """);
+        const string reflux = "REFLUX_SESSION_TSV";
+        var old = (long)Scalar("SELECT chart_id FROM charts WHERE tag='shotstar';")!;
+        var newer = (long)Scalar("SELECT chart_id FROM charts WHERE tag='shoot_rg';")!;
+        Assert.Equal(old, Resolver.Resolve(new("SHOOTING STAR", "SPA", Level: 9, TotalNotes: 1146, SourceName: reflux)).ChartId);
+        Assert.Equal(newer, Resolver.Resolve(new("SHOOTING STAR", "SPA", Level: 10, TotalNotes: 1228, SourceName: reflux)).ChartId);
+        // levelだけ・Notesだけ・どちらにも合わない値では決めない。
+        AssertFailure(new("SHOOTING STAR", "SPA", Level: 9, SourceName: reflux), "AMBIGUOUS_SONG");
+        AssertFailure(new("SHOOTING STAR", "SPA", TotalNotes: 1146, SourceName: reflux), "AMBIGUOUS_SONG");
+        AssertFailure(new("SHOOTING STAR", "SPA", Level: 9, TotalNotes: 1228, SourceName: reflux), "AMBIGUOUS_SONG");
+        // INFINITAS以外は従来どおり。
+        AssertFailure(new("SHOOTING STAR", "SPA", Level: 9, TotalNotes: 1146), "AMBIGUOUS_SONG");
+    }
+
     private object? Scalar(string sql)
     {
         using var connection = Database.OpenConnection();

@@ -146,6 +146,14 @@ public sealed class ChartResolver
             var match = SongAliasRepository.FindCandidates(connection, transaction, request.Title, request.SourceName);
             evidence.AddRange(match.Evidence);
             tags.AddRange(match.Tags);
+            // INFINITAS入力だけ、通常の照合キーで見つからない（または指定tagが含まれない）ときに、
+            // 記号・空白・ダイアクリティカルマークを無視した緩いキーで曲名を探す。一意性とlevel/Notesは後段で検証する。
+            if (IsInfinitas(request) && (tags.Count == 0 || (request.Tag is not null && !tags.Contains(request.Tag, StringComparer.Ordinal))))
+            {
+                var loose = LooseTitleEvidence(connection, transaction, request.Title);
+                evidence.AddRange(loose);
+                tags.AddRange(loose.Select(e => e.Tag).Where(t => !tags.Contains(t, StringComparer.Ordinal)).Distinct(StringComparer.Ordinal));
+            }
         }
         // 候補情報は曖昧・矛盾時にも返す。level/notesや活動状態で候補を間引かない。
         using (var query = connection.CreateCommand())
@@ -184,8 +192,8 @@ public sealed class ChartResolver
             if (distinct.Length > 1)
             {
                 // 曖昧さの解消はINFINITAS入力だけに限定し、level/Notesや活動状態だけでは間引かない方針を他入力では維持する。
-                var preferred = request.SourceName is not null && InfinitasSourceNames.Contains(request.SourceName, StringComparer.Ordinal)
-                    ? PreferInfinitas(connection, transaction, distinct, style, difficulty) : null;
+                var preferred = IsInfinitas(request)
+                    ? PreferInfinitas(connection, transaction, distinct, style, difficulty, request.Level, request.TotalNotes) : null;
                 if (preferred is null) return Fail("AMBIGUOUS_SONG", "複数tagに一致するため自動決定できません。");
                 tag = preferred;
             }
@@ -200,27 +208,57 @@ public sealed class ChartResolver
         return Result(issues.Count == 0 ? chart.ChartId : null);
     }
 
-    // 同名tagのうち、INFINITAS収録（in_inf=1）・曲が有効・指定譜面が有効なものがちょうど1つなら返す。
-    // 収録情報が未取得（NULL）の曲は選ばない。0件・複数件なら曖昧のまま（推測で決めない）。
-    private static string? PreferInfinitas(SqliteConnection connection, SqliteTransaction transaction,
-        IReadOnlyList<string> tags, string style, string difficulty)
+    private static bool IsInfinitas(ChartResolutionRequest request) =>
+        request.SourceName is not null && InfinitasSourceNames.Contains(request.SourceName, StringComparer.Ordinal);
+
+    /// <summary>緩い照合キーで一致した曲の証拠。SourceNameは通常の正式タイトル（null）・aliasと区別する。</summary>
+    public const string LooseTitleSource = "LOOSE_TITLE_KEY";
+
+    private static List<SongTitleEvidence> LooseTitleEvidence(SqliteConnection connection, SqliteTransaction transaction, string title)
     {
-        var eligible = new List<string>();
+        var key = TitleNormalizer.LooseKey(title);
+        var result = new List<SongTitleEvidence>();
+        if (key.Length == 0) return result;
+        using var query = connection.CreateCommand();
+        query.Transaction = transaction;
+        query.CommandText = "SELECT tag,title FROM songs ORDER BY tag;";
+        using var reader = query.ExecuteReader();
+        while (reader.Read())
+            if (TitleNormalizer.LooseKey(reader.GetString(1)) == key)
+                result.Add(new(reader.GetString(0), reader.GetString(1), LooseTitleSource));
+        return result;
+    }
+
+    // 同名tagのうち、INFINITAS収録（in_inf=1）・曲が有効・指定譜面が有効なものがちょうど1つなら返す。
+    // 複数残る場合（同名の別曲：SHOOTING STARなど）は、入力のlevelとNotesの両方が一致する譜面が
+    // ちょうど1つのときだけ選ぶ。収録情報が未取得（NULL）の曲は選ばない。それ以外は曖昧のまま（推測で決めない）。
+    private static string? PreferInfinitas(SqliteConnection connection, SqliteTransaction transaction,
+        IReadOnlyList<string> tags, string style, string difficulty, int? level, int? notes)
+    {
+        var eligible = new List<(string Tag, int? Level, int? Notes)>();
         foreach (var tag in tags)
         {
             using var query = connection.CreateCommand();
             query.Transaction = transaction;
             query.CommandText = """
-                SELECT 1 FROM songs s JOIN charts c ON c.tag=s.tag
+                SELECT c.level,c.total_notes FROM songs s JOIN charts c ON c.tag=s.tag
                 WHERE s.tag=$tag AND s.is_active=1 AND s.in_inf=1
                   AND c.play_style=$style AND c.difficulty=$difficulty AND c.is_active=1;
                 """;
             query.Parameters.AddWithValue("$tag", tag);
             query.Parameters.AddWithValue("$style", style);
             query.Parameters.AddWithValue("$difficulty", difficulty);
-            if (query.ExecuteScalar() is not null) eligible.Add(tag);
+            using var reader = query.ExecuteReader();
+            if (reader.Read())
+                eligible.Add((tag, reader.IsDBNull(0) ? null : reader.GetInt32(0), reader.IsDBNull(1) ? null : reader.GetInt32(1)));
         }
-        return eligible.Count == 1 ? eligible[0] : null;
+        if (eligible.Count == 1) return eligible[0].Tag;
+        if (eligible.Count > 1 && level.HasValue && notes.HasValue)
+        {
+            var exact = eligible.Where(e => e.Level == level && e.Notes == notes).ToArray();
+            if (exact.Length == 1) return exact[0].Tag;
+        }
+        return null;
     }
 
     /// <summary>人が確認した元行だけの選択。自動照合の候補・矛盾も判断記録に残す。</summary>

@@ -28,10 +28,25 @@ INFINITASの入力元（`ChartResolver.InfinitasSourceNames`＝`LEGACY_INFINITAS
 - INFINITAS以外の入力（難易度表、出典なし、任意の別出典）は、従来どおり同名複数tagを曖昧とする。
 - 手動確定画面の候補一覧は従来どおり全候補を出す。ただし自動照合が確定する行は、手動で別譜面へ付け替えられない（既存規則）。保留中の行は、再照合時に自動で確定するようになる場合がある。
 
+## 追加規則（同日、保留行の再照合結果から）
+
+`PendingRematchAudit`で移行後DBの保留130行を再照合した結果（解決44行）から、次の2つの課題を確認した。
+
+1. **記号の抜けた曲名**：旧履歴の曲名は、♡・♥・☆などの記号が抜けたり（LOVE♡SHINE→LOVE SHINE、Sweet Sweet♡Magic→Sweet Sweet Magic）、合成文字が基底文字になったり（Präludium→Praludium、Mächö Mönky→Macho Monky、Übertreffen→Ubertreffen）、空白の位置が違ったり（`Anisakis -somatic mutation type"Forza"-`）する。
+2. **同名の別曲**：SHOOTING STAR（10th style初出`shotstar`と33 Sparkle Shower初出`shoot_rg`）は、どちらもINFINITAS収録で、曲名だけでは区別できない。
+
+対応（どちらもINFINITAS入力に限る）：
+
+- **緩い照合キー**（`TitleNormalizer.LooseKey`）：NFKC→NFKDで結合文字を外し、文字と数字以外（記号・句読点・空白）を除いて大文字化する。通常のキーで曲が見つからない、または旧履歴の指定tagが曲名候補に含まれないときだけ使う。一致した証拠は`SourceName=LOOSE_TITLE_KEY`で区別する。複数一致は曖昧、level/Notesの矛盾は確定しない点は通常と同じ。保存はしない。
+  - 実データでの確認：保留行の曲名（LOVE SHINE、Sweet Sweet Magic、Praludium、Macho Monky、Raspberry Heart、Ubertreffen、Raison d'etre、Miserables、Geirskogul、!Viva!、超!!遠距離らぶメ～ル、A MINSTREL、Anisakis、STARS☆☆☆、零 - ZERO -、Colors、Blind Justice、i feel ...、LOVE WILL・・・ など）は、IIDX関連データの曲に一意に対応した（Python上の同等実装で確認）。
+  - 対象外：文字自体の置換（BLO§OM→BLOSSOM、CODE:Ø→CODE:0、POLꞰAMAИIA、RINИE、VØID）。CPI:Nextの曲名を別名として登録して対応する（Pred取込と同時）。
+- **同名別曲のlevel/Notes一致**：INFINITAS収録・有効の候補が複数残ったとき、入力のlevelとNotesの**両方**が一致する譜面がちょうど1つなら、その曲に決める。片方だけ・どれにも合わない場合は曖昧のまま。Refluxはlevelとnotecountを持つため、SHOOTING STARのような例を解消できる。
+
 ## 検証
 
-- 合成テスト：[ChartResolverTests](../tests/IIDXProgressDashboard.Tests/Matching/ChartResolverTests.cs)の`InfinitasSourcesPreferTheSingleActiveInfinitasTagAmongSameTitles`（改定旧tag、AC/INF別tag、level矛盾、INF収録の二重tag、収録未取得、INF削除曲、非INF入力）。
-- **未実施**：.NET SDKのない環境で作成したため、ビルド・テストは未実行。
+- 合成テスト：[ChartResolverTests](../tests/IIDXProgressDashboard.Tests/Matching/ChartResolverTests.cs)の`InfinitasSourcesPreferTheSingleActiveInfinitasTagAmongSameTitles`（改定旧tag、AC/INF別tag、level矛盾、INF収録の二重tag、収録未取得、INF削除曲、非INF入力）、`InfinitasSourcesUseLooseTitleKeyOnlyWhenTheExactKeyMisses`、`SameTitleDifferentInfinitasSongsNeedExactLevelAndNotes`。
+- 最初の規則（3e6fd7a）は利用者環境で`dotnet test`全565件成功。実データの保留130行の再照合で、`AMBIGUOUS_SONG`の5.1.1.・Beyond The EarthはINF収録tagに確定し、SHOOTING STARは曖昧のままだった。
+- 緩いキーとlevel/Notes一致の追加規則は、.NET SDKのない環境で作成したため、ビルド・テストは未実行。
 
 ## 残課題
 
