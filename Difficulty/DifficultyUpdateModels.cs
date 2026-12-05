@@ -16,6 +16,7 @@ public sealed class DifficultyUpdatePlan
     internal DifficultyMatchingResult Matching { get; }
     internal DifficultyUpdateState? Previous { get; }
     internal long? PreviousRunId { get; }
+    internal IIDXProgressDashboard.Import.PendingImport? ManualPending { get; set; }
     public Guid PlanId { get; } = Guid.NewGuid();
     public Guid? BatchId { get; }
     public string TableCode { get; }
@@ -44,7 +45,7 @@ public sealed class DifficultyUpdatePlan
             Table = DifficultyTableDefinition.Get(matching.Input.Table.Kind),
             Rows = Array.AsReadOnly(matching.Input.Rows.ToArray()),
             Diagnostics = Array.AsReadOnly(matching.Input.Diagnostics.ToArray())
-        }, matching.Rows);
+        }, matching.Rows, matching.ManualSelections);
         SnapshotJson = DifficultyMatchingAudit.CreateSnapshot(Matching);
         TableCode = matching.Input.Table.Code; CanApply = matching.CanPrepareUpdate;
         MissingRows = Array.AsReadOnly(missing); PlannedCounts = counts; BatchId = batchId;
@@ -55,4 +56,5 @@ public sealed class DifficultyUpdatePlan
 internal sealed record DifficultyUpdateState(int Version, string TableCode, long AcceptedGenerationId,
     long? ParentGenerationId, string InputSha256, string InputKind, int RankDictionaryVersion,
     string[] SourceKeys, Dictionary<string, long> SourceChartIds, long[] OwnedChartIds,
-    string[] MissingSourceKeys, long[] RetainedChartIds, string TableFingerprint);
+    string[] MissingSourceKeys, long[] RetainedChartIds, string TableFingerprint,
+    Dictionary<string, DifficultyManualSelection>? ManualSelections = null);

@@ -182,6 +182,48 @@ public sealed class ChartResolver
         return Result(issues.Count == 0 ? chart.ChartId : null);
     }
 
+    /// <summary>人が確認した元行だけの選択。自動照合の候補・矛盾も判断記録に残す。</summary>
+    internal static ChartResolution ResolveManual(ChartResolutionRequest request, ChartCandidate selected,
+        SqliteConnection connection, SqliteTransaction transaction)
+    {
+        var automatic = Resolve(request, connection, transaction);
+        using var query = connection.CreateCommand();
+        query.Transaction = transaction;
+        query.CommandText = """
+            SELECT c.chart_id,c.tag,s.title,c.play_style,c.difficulty,c.level,c.total_notes,s.is_active,c.is_active
+            FROM charts c JOIN songs s ON s.tag=c.tag WHERE c.chart_id=$id;
+            """;
+        query.Parameters.AddWithValue("$id", selected.ChartId);
+        using var reader = query.ExecuteReader();
+        ChartCandidate? current = reader.Read() ? new(reader.GetInt64(0), reader.GetString(1), reader.GetString(2),
+            reader.GetString(3), reader.GetString(4), reader.IsDBNull(5) ? null : reader.GetInt32(5),
+            reader.IsDBNull(6) ? null : reader.GetInt32(6), reader.GetInt64(7) == 1, reader.GetInt64(8) == 1) : null;
+        var error = current != selected ? "選択後に譜面マスターが変化しました。再確認してください。"
+            : ManualIncompatibility(request, selected);
+        if (automatic.Issues.Any(i => i.Code.StartsWith("INVALID_", StringComparison.Ordinal)))
+            error = "元行の不正値は手動選択で解決できません。";
+        // 入力にあるtagの差替えや、確定済み対応の変更は別の訂正工程とする。
+        if (request.Tag is not null && request.Tag != selected.Tag)
+            error = "元行のtagと選択譜面が一致しません。tagの訂正はこの操作ではできません。";
+        if (automatic.ChartId.HasValue && automatic.ChartId != selected.ChartId)
+            error = "自動照合で確定した譜面の付替えはできません。";
+        return new(request, error is null ? selected.ChartId : null,
+            error is null ? [] : [new("MANUAL_SELECTION_INVALID", error)],
+            automatic.Candidates.Append(selected).DistinctBy(c => c.ChartId), automatic.TitleEvidence, automatic.ExternalEvidence);
+    }
+
+    public static string? ManualIncompatibility(ChartResolutionRequest request, ChartCandidate chart)
+    {
+        if (!TryParseChart(request.Difficulty, request.PlayStyle, out var style, out var difficulty)
+            || chart.PlayStyle != style || chart.Difficulty != difficulty) return "SP/DP・譜面種別が一致しません。";
+        if (request.Tag is not null && request.Tag != chart.Tag) return "元行のtagと一致しません。";
+        if (request.Level.HasValue && chart.Level.HasValue && request.Level != chart.Level)
+            return "levelが一致しません。マスター・元入力を確認してください。";
+        if (request.TotalNotes.HasValue && chart.TotalNotes.HasValue && request.TotalNotes != chart.TotalNotes)
+            return "Notesが一致しません。譜面改訂の扱いは別途確認が必要です。";
+        return null;
+    }
+
     internal static bool TryParseChart(string? value, string? suppliedStyle, out string style, out string difficulty)
     {
         style = suppliedStyle ?? "";

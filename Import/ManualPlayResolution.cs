@@ -10,7 +10,8 @@ namespace IIDXProgressDashboard.Import;
 public sealed record PendingImport(long Id, long RunId, string Source, string? Key, string Entity,
     string? Title, string? Difficulty, string Reason, string? Detail, string? Raw);
 public sealed record ManualPlayReview(PendingImport Row, ChartResolutionRequest? Request,
-    IReadOnlyList<ChartCandidate> Charts, string Explanation, string? BlockedReason);
+    IReadOnlyList<ChartCandidate> Charts, string Explanation, string? BlockedReason,
+    IReadOnlyDictionary<long, ChartCandidateSongInfo>? SongInfo = null);
 public sealed record ManualPlayDecision(PendingImport Row, ChartCandidate Chart, string Note);
 
 /// <summary>保存された元行だけを手動確定する。aliasや後続行の自動照合規則には波及させない。</summary>
@@ -42,16 +43,22 @@ public sealed class ManualPlayResolution(DatabaseInitializer database, string ba
             var resolution = ChartResolver.Resolve(request, c, t);
             ChartResolver.TryParseChart(request.Difficulty, request.PlayStyle, out var style, out var difficulty);
             using var q = Command(c, t, """
-                SELECT c.chart_id,c.tag,s.title,c.play_style,c.difficulty,c.level,c.total_notes,s.is_active,c.is_active
+                SELECT c.chart_id,c.tag,s.title,c.play_style,c.difficulty,c.level,c.total_notes,s.is_active,c.is_active,s.artist,s.version_name
                 FROM charts c JOIN songs s ON s.tag=c.tag
                 WHERE c.play_style=$style AND c.difficulty=$difficulty ORDER BY s.title,c.tag;
                 """, ("$style", style), ("$difficulty", difficulty));
             using var r = q.ExecuteReader();
             var charts = new List<ChartCandidate>();
-            while (r.Read()) charts.Add(ReadChart(r));
+            var songInfo = new Dictionary<long, ChartCandidateSongInfo>();
+            while (r.Read())
+            {
+                var chart = ReadChart(r); charts.Add(chart);
+                songInfo.Add(chart.ChartId, new(r.IsDBNull(9) ? null : r.GetString(9), r.IsDBNull(10) ? null : r.GetString(10)));
+            }
             var explanation = JsonSerializer.Serialize(new { request, resolution.Issues,
                 resolution.Candidates, resolution.TitleEvidence, resolution.ExternalEvidence }, new JsonSerializerOptions { WriteIndented = true });
-            return new(row, request, charts, explanation, null);
+            return new(row, request, charts, explanation, null,
+                new System.Collections.ObjectModel.ReadOnlyDictionary<long, ChartCandidateSongInfo>(songInfo));
         }
         catch (Exception ex) when (ex is InvalidDataException or JsonException or ArgumentException or KeyNotFoundException)
         { return new(row, null, [], row.Detail ?? "", ex.Message); }
@@ -198,7 +205,7 @@ public sealed class ManualPlayResolution(DatabaseInitializer database, string ba
     private static Decoded Decode(PendingImport row)
     {
         if (row.Entity != "PLAY_HISTORY" || row.Source is not (LegacyInfinitasLogImporter.SourceSystem or RefluxSessionTsvImporter.SourceSystem))
-            throw new InvalidDataException("この記録は履歴の譜面選択では解決できません。取得元・難易度表・Sessionの確認が必要です。");
+            throw new InvalidDataException("この記録は履歴の譜面選択では解決できません。難易度表の元行は「難易度表の関連付けを確認」から確認してください。取得障害・Session全体の保留は別の対応が必要です。");
         if (row.Key is null || row.Raw is null) throw new InvalidDataException("元行の識別情報がありません。");
         using var doc = JsonDocument.Parse(row.Raw);
         var root = doc.RootElement;

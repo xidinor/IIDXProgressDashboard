@@ -1,5 +1,7 @@
 using System.Text.Json;
 using IIDXProgressDashboard.Database;
+using IIDXProgressDashboard.Import;
+using IIDXProgressDashboard.Matching;
 using Microsoft.Data.Sqlite;
 using static IIDXProgressDashboard.Difficulty.DifficultyUpdateStorage;
 
@@ -46,12 +48,47 @@ public sealed class DifficultyUpdateService
         return Prepare(input, connection, transaction, null, cancellationToken);
     }, cancellationToken);
 
+    /// <summary>未解決画面で確認した現在世代の1元行を、表全体の変更案へ追加する。準備では書き込まない。</summary>
+    public Task<DifficultyUpdatePlan> PrepareManualAsync(PendingImport row, long expectedRunId, long expectedGenerationId,
+        ChartCandidate chart, string note,
+        CancellationToken cancellationToken = default) => Task.Run(() =>
+    {
+        if (string.IsNullOrWhiteSpace(note)) throw new InvalidDataException("判断理由を入力してください。");
+        using var connection = OpenValidated(database);
+        using var transaction = connection.BeginTransaction(deferred: true);
+        var context = DifficultyManualResolution.ReadContext(connection, transaction, row);
+        if (context.Run != expectedRunId || context.State.AcceptedGenerationId != expectedGenerationId)
+            throw new InvalidOperationException("確認後に受理世代・基準runが変化しました。画面を開き直してください。");
+        var previous = context.State;
+        var sourceRow = context.SourceRow;
+        if (previous.SourceChartIds.TryGetValue(sourceRow.SourceKey!, out var linked) && linked != chart.ChartId)
+            throw new InvalidDataException("以前に関連付け済みの元行は付替えできません。同じchart_idの再確認か、別の訂正工程が必要です。");
+        if (previous.ManualSelections?.ContainsKey(sourceRow.SourceKey!) == true)
+            throw new InvalidDataException("同じ世代で受理済みの手動判断は訂正できません。マスター・原本を確認してください。");
+        var matching = DifficultyMatchingService.Resolve(context.Input, connection, transaction, cancellationToken, previous.ManualSelections);
+        var automatic = matching.Rows.Single(r => r.Source.RecordKey == row.Key);
+        var choices = previous.ManualSelections is null ? new Dictionary<string, DifficultyManualSelection>(StringComparer.Ordinal)
+            : new(previous.ManualSelections, StringComparer.Ordinal);
+        choices[sourceRow.SourceKey!] = new(row.Key!, chart, note.Trim(), JsonSerializer.Serialize(automatic, DifficultyMatchingAudit.JsonOptions));
+        var plan = Prepare(context.Input, connection, transaction, null, cancellationToken, choices);
+        plan.ManualPending = row;
+        var selected = plan.Rows.Single(r => r.Source.RecordKey == row.Key);
+        if (!plan.CanApply || selected.ChartId != chart.ChartId)
+            throw new InvalidDataException("選択内容では安全に反映できません。" + string.Join("\n", selected.Diagnostics.Select(d => d.Detail)));
+        return plan;
+    }, cancellationToken);
+
     private DifficultyUpdatePlan Prepare(DifficultyParseResult input, SqliteConnection connection,
-        SqliteTransaction transaction, Guid? batchId, CancellationToken token)
+        SqliteTransaction transaction, Guid? batchId, CancellationToken token,
+        IReadOnlyDictionary<string, DifficultyManualSelection>? selections = null)
     {
         ArgumentNullException.ThrowIfNull(input);
-        var result = DifficultyMatchingService.Resolve(input with { Table = DifficultyTableDefinition.Get(input.Table.Kind) }, connection, transaction, token);
-        var previous = ReadState(connection, transaction, result.Input.Table.Code);
+        input = input with { Table = DifficultyTableDefinition.Get(input.Table.Kind) };
+        var previous = ReadState(connection, transaction, input.Table.Code);
+        // 原本が変わる取得では、人の判断を新しい世代へ持ち越さない。
+        if (selections is null && previous.State?.InputSha256 == input.Source?.Sha256 && previous.State?.InputKind == input.Source?.InputKind)
+            selections = previous.State?.ManualSelections;
+        var result = DifficultyMatchingService.Resolve(input with { Table = DifficultyTableDefinition.Get(input.Table.Kind) }, connection, transaction, token, selections);
         var keys = result.Rows.Select(r => r.Source.SourceKey).ToHashSet(StringComparer.Ordinal);
         // 不正・不完全入力から消失を推測しない。前回未解決だった元行も消失比較に含む。
         var missing = result.CanPrepareUpdate && previous.Input is not null
@@ -99,7 +136,9 @@ public sealed class DifficultyUpdateService
             var previous = ReadState(connection, transaction, plan.TableCode, run);
             if (previous.Run != plan.PreviousRunId || Revision(connection, transaction, plan.TableCode) != plan.Revision)
                 throw new InvalidOperationException("変更案の作成後に照合・表・所有状態が変化しました。再準備してください。");
-            var result = DifficultyMatchingService.Resolve(plan.Matching.Input, connection, transaction, token);
+            if (plan.ManualPending is not null)
+                DifficultyManualResolution.ReadContext(connection, transaction, plan.ManualPending, run);
+            var result = DifficultyMatchingService.Resolve(plan.Matching.Input, connection, transaction, token, plan.Matching.ManualSelections);
             if (DifficultyMatchingAudit.CreateSnapshot(result) != plan.SnapshotJson)
                 throw new InvalidOperationException("変更案と反映時の照合結果が異なります。再準備してください。");
             var counts = Zero;
@@ -169,11 +208,13 @@ public sealed class DifficultyUpdateService
         foreach (var row in result.Rows.Where(r => r.ChartId.HasValue)) mapping[row.Source.SourceKey!] = row.ChartId!.Value;
         var resolved = result.Rows.Where(r => r.ChartId.HasValue).Select(r => r.ChartId!.Value).ToHashSet();
         var owned = (previous?.OwnedChartIds ?? []).Union(resolved).Order().ToArray();
-        return new(1, plan.TableCode, sameGeneration ? previous!.AcceptedGenerationId : run,
+        // v2状態を読めない旧アプリは安全に拒否する。DDLは変更せず監査JSONの版を上げる。
+        return new(result.ManualSelections.Count > 0 || previous?.Version == 2 ? 2 : 1, plan.TableCode, sameGeneration ? previous!.AcceptedGenerationId : run,
             sameGeneration ? previous!.ParentGenerationId : previous?.AcceptedGenerationId,
             source.Sha256, source.InputKind, DifficultyParseResult.ContractVersion, keys, mapping, owned,
             (previous?.MissingSourceKeys ?? []).Union(plan.MissingRows.Select(r => r.SourceKey)).Except(keys).Order(StringComparer.Ordinal).ToArray(),
-            owned.Except(resolved).Order().ToArray(), fingerprint);
+            owned.Except(resolved).Order().ToArray(), fingerprint,
+            result.ManualSelections.Count == 0 ? null : new(result.ManualSelections, StringComparer.Ordinal));
     }
 
     private static string Options(DifficultyUpdatePlan plan, string applyStatus, DifficultyUpdateState? state,

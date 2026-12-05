@@ -13,12 +13,22 @@ internal static class DifficultyMatchingAudit
 {
     internal static readonly JsonSerializerOptions JsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
-    internal static string CreateSnapshot(DifficultyMatchingResult result) => JsonSerializer.Serialize(new
+    internal static string CreateSnapshot(DifficultyMatchingResult result)
     {
-        version = 1, parserVersion = DifficultyParseResult.ParserVersion,
-        contractVersion = DifficultyParseResult.ContractVersion, normalizerVersion = TitleNormalizer.Version,
-        input = result.Input, rows = result.Rows
-    }, JsonOptions);
+        // 手動判断がないsnapshotは従来の形を保ち、保存済みv1監査との比較も維持する。
+        if (result.ManualSelections.Count == 0) return JsonSerializer.Serialize(new
+        {
+            version = 1, parserVersion = DifficultyParseResult.ParserVersion,
+            contractVersion = DifficultyParseResult.ContractVersion, normalizerVersion = TitleNormalizer.Version,
+            input = result.Input, rows = result.Rows
+        }, JsonOptions);
+        return JsonSerializer.Serialize(new
+        {
+            version = 2, parserVersion = DifficultyParseResult.ParserVersion,
+            contractVersion = DifficultyParseResult.ContractVersion, normalizerVersion = TitleNormalizer.Version,
+            input = result.Input, rows = result.Rows, manualSelections = result.ManualSelections
+        }, JsonOptions);
+    }
 
     internal static void SaveDiagnostics(SqliteConnection connection, SqliteTransaction transaction,
         long runId, long? acceptedGenerationId, DifficultyMatchingResult result, CancellationToken token = default)
@@ -69,7 +79,12 @@ internal static class DifficultyMatchingAudit
         string tableCode, long expectedRunId, long expectedGenerationId, CancellationToken token = default)
     {
         var input = ReadCurrent(connection, transaction, tableCode, expectedRunId, expectedGenerationId);
-        return DifficultyMatchingService.Resolve(input, connection, transaction, token);
+        using var query = connection.CreateCommand();
+        query.Transaction = transaction;
+        query.CommandText = "SELECT options_json FROM import_runs WHERE import_run_id=$run;";
+        query.Parameters.AddWithValue("$run", expectedRunId);
+        using var doc = JsonDocument.Parse((string)query.ExecuteScalar()!);
+        return DifficultyMatchingService.Resolve(input, connection, transaction, token, ReadManualSelections(doc.RootElement));
     }
 
     internal static DifficultyParseResult ReadCurrent(SqliteConnection connection, SqliteTransaction transaction,
@@ -94,7 +109,7 @@ internal static class DifficultyMatchingAudit
             if (reader.GetString(1) is not ("SUCCESS" or "PARTIAL") || root.GetProperty("applyStatus").GetString() != "APPLIED")
                 throw new InvalidDataException("受理状態と実行結果が矛盾しています。");
             var state = root.GetProperty("difficultyState");
-            if (state.GetProperty("version").GetInt32() != 1 || state.GetProperty("tableCode").GetString() != tableCode)
+            if (state.GetProperty("version").GetInt32() is not (1 or 2) || state.GetProperty("tableCode").GetString() != tableCode)
                 throw new InvalidDataException("未知の難易度表状態です。");
             long next = state.GetProperty("acceptedGenerationId").GetInt64();
             long? parent = state.GetProperty("parentGenerationId").ValueKind == JsonValueKind.Null
@@ -104,11 +119,12 @@ internal static class DifficultyMatchingAudit
                 (next == generation && parent != generationParent))
                 throw new InvalidDataException("難易度表の世代系列が不正です。");
             var snapshot = root.GetProperty("snapshot");
-            if (snapshot.GetProperty("version").GetInt32() != 1 ||
+            if (snapshot.GetProperty("version").GetInt32() is not (1 or 2) ||
                 snapshot.GetProperty("parserVersion").GetInt32() != DifficultyParseResult.ParserVersion ||
                 snapshot.GetProperty("contractVersion").GetInt32() != DifficultyParseResult.ContractVersion ||
                 snapshot.GetProperty("normalizerVersion").GetString() != TitleNormalizer.Version)
                 throw new InvalidDataException("未対応の照合snapshot版です。");
+            ReadManualSelections(root);
             var input = snapshot.GetProperty("input").Deserialize<DifficultyParseResult>(JsonOptions)
                 ?? throw new InvalidDataException("入力snapshotがありません。");
             if (input.Source is null || input.Table.Code != tableCode ||
@@ -128,6 +144,23 @@ internal static class DifficultyMatchingAudit
         if (latest is null || latestRun != expectedRunId || generation != expectedGenerationId)
             throw new InvalidOperationException("現在の受理世代・基準runと一致しません。再準備してください。");
         return latest;
+    }
+
+    private static Dictionary<string, DifficultyManualSelection> ReadManualSelections(JsonElement root)
+    {
+        var state = root.GetProperty("difficultyState");
+        var snapshot = root.GetProperty("snapshot");
+        bool stateHasSelections = state.TryGetProperty("manualSelections", out var stateJson);
+        bool snapshotHasSelections = snapshot.TryGetProperty("manualSelections", out var snapshotJson);
+        var selections = stateHasSelections && stateJson.ValueKind != JsonValueKind.Null
+            ? stateJson.Deserialize<Dictionary<string, DifficultyManualSelection>>(JsonOptions)! : new();
+        var snapshotSelections = snapshotHasSelections && snapshotJson.ValueKind != JsonValueKind.Null
+            ? snapshotJson.Deserialize<Dictionary<string, DifficultyManualSelection>>(JsonOptions)! : new();
+        if (state.GetProperty("version").GetInt32() == 2 && !stateHasSelections
+            || selections.Count > 0 && (state.GetProperty("version").GetInt32() != 2 || snapshot.GetProperty("version").GetInt32() != 2)
+            || !JsonNode.DeepEquals(JsonSerializer.SerializeToNode(selections, JsonOptions), JsonSerializer.SerializeToNode(snapshotSelections, JsonOptions)))
+            throw new InvalidDataException("手動判断の監査版・snapshotと受理状態が一致しません。");
+        return selections;
     }
 
     internal static void ResolvePendingAfterApply(SqliteConnection connection, SqliteTransaction transaction,
