@@ -106,7 +106,8 @@ public sealed class CpiNextPredTests : IDisposable
         Assert.Equal(Scalar("SELECT chart_id FROM charts WHERE tag='alpha' AND play_style='SP' AND difficulty='H';"),
             Scalar("SELECT chart_id FROM pred_entries WHERE cpi_chart_id=11;"));
         Assert.Equal(12.6, Scalar("SELECT normal_pred FROM pred_entries WHERE cpi_chart_id=10;"));
-        Assert.Null(Scalar("SELECT normal_pred FROM pred_entries WHERE cpi_chart_id=11;"));
+        // ExecuteScalarはSQLのNULLをDBNull.Valueで返す。
+        Assert.Equal(DBNull.Value, Scalar("SELECT normal_pred FROM pred_entries WHERE cpi_chart_id=11;"));
         Assert.Equal("PARTIAL", Scalar($"SELECT status FROM import_runs WHERE import_run_id={result.ImportRunId};"));
         Assert.Contains("\"line\":2", (string)Scalar("SELECT raw_row FROM pred_entries WHERE cpi_chart_id=10;")!);
     }
