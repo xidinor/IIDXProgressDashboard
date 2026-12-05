@@ -26,12 +26,32 @@ namespace IIDXProgressDashboard
                 }
                 return;
             }
+            if (args is ["--import-pred", var predPath])
+            {
+                try
+                {
+                    var result = Dashboard.BetaPredImport.ImportAsync(AppContext.BaseDirectory, predPath).GetAwaiter().GetResult();
+                    var lines = new List<string>
+                    {
+                        $"{result.Status}: read={result.Read}, matched={result.Matched}, unmatched={result.Unmatched}, aliasesAdded={result.AliasesAdded}, aliasesSkipped={result.AliasesSkipped}, backup={result.BackupPath}"
+                    };
+                    lines.AddRange(result.UnmatchedRows.Select(r => $"UNMATCHED\t{r.CpiChartId}\t{r.Difficulty}\t{r.Reason}\t{r.Title}"));
+                    File.WriteAllLines(Path.Combine(AppContext.BaseDirectory, "pred-import-result.txt"), lines);
+                }
+                catch (Exception ex)
+                {
+                    try { File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "pred-import-error.txt"), ex.ToString()); }
+                    catch (Exception) { Console.Error.WriteLine(ex.Message); }
+                    Environment.ExitCode = 1;
+                }
+                return;
+            }
             if (args.Length > 0)
             {
                 try
                 {
                     if (args.Length != 3 || args[0] != "--prepare-beta")
-                        throw new ArgumentException("Usage: --prepare-beta <新形式マスター・4表DB> <旧履歴DB> | --reimport-legacy");
+                        throw new ArgumentException("Usage: --prepare-beta <新形式マスター・4表DB> <旧履歴DB> | --reimport-legacy | --import-pred <CPI:Next data.js>");
                     var result = Dashboard.BetaPreparation.PrepareAsync(AppContext.BaseDirectory, args[1], args[2]).GetAwaiter().GetResult();
                     File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "beta-preparation-result.txt"),
                         $"{result.Status}: read={result.Read}, imported={result.Imported}, duplicate={result.Duplicates}, unresolved={result.Unresolved}, invalid={result.Invalid}, conflict={result.Conflicts}\n");

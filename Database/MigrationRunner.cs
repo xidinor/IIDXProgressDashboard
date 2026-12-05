@@ -5,10 +5,10 @@ namespace IIDXProgressDashboard.Database;
 /// <summary>既知の構造・履歴を検証し、バックアップ後に未適用Migrationを順番に適用する。</summary>
 public sealed class MigrationRunner
 {
-    public const int CurrentVersion = 3;
+    public const int CurrentVersion = 4;
 
-    private static readonly string[] SqlFiles = ["001_initial.sql", "002_external_song_ids.sql", "003_song_availability.sql"];
-    private static readonly string[] Descriptions = ["Initial unified database schema", "Add external song identifiers", "Add song AC/INFINITAS availability"];
+    private static readonly string[] SqlFiles = ["001_initial.sql", "002_external_song_ids.sql", "003_song_availability.sql", "004_cpi_pred.sql"];
+    private static readonly string[] Descriptions = ["Initial unified database schema", "Add external song identifiers", "Add song AC/INFINITAS availability", "Add CPI:Next Pred entries"];
 
     public void Run(SqliteConnection connection)
     {
