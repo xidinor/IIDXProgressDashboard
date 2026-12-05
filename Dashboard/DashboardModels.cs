@@ -10,8 +10,9 @@ public sealed record HistoryPoint(long PlayId, long ChartId, int Number, string 
         .ToLocalTime().ToString(MinutePrecision ? "yyyy/MM/dd HH:mm" : "yyyy/MM/dd HH:mm:ss");
 }
 
+/// <param name="Pred">最新のCPI:Next取込でこの譜面に照合された値。CPI:Next対象外（☆7以下・DP等）はnull。</param>
 public sealed record ChartView(long ChartId, string Title, string Style, string Difficulty, int? Level,
-    int? Notes, bool Active, IReadOnlyList<HistoryPoint> History)
+    int? Notes, bool Active, IReadOnlyList<HistoryPoint> History, PredValues? Pred = null)
 {
     public HistoryPoint? Latest => History.LastOrDefault();
     public int? BestLamp => History.Count == 0 ? null : History.Max(p => p.Lamp);
@@ -19,10 +20,22 @@ public sealed record ChartView(long ChartId, string Title, string Style, string 
     public int? MinimumBp => History.Select(p => p.MissCount).Min();
     public string Label => $"{Title} [{Style}{Difficulty}]";
 }
-public sealed record RankView(string Code, string Name, int Order);
-public sealed record TableView(long Id, string Code, string Name, IReadOnlyList<RankView> Ranks,
-    IReadOnlyDictionary<long, string> Entries, IReadOnlySet<long> Retained);
-public sealed record DashboardSnapshot(IReadOnlyList<ChartView> Charts, IReadOnlyList<TableView> Tables, int Pending);
+/// <summary>CPI:Next Predの3区分と、譜面単位の収録区分。Pred値はCPI:Next側で空欄の譜面がありnullを許す。</summary>
+public sealed record PredValues(double? Easy, double? Normal, double? Hard, bool InAc, bool InInf)
+{
+    public double? Get(PredKind kind) => kind switch
+    {
+        PredKind.Easy => Easy, PredKind.Normal => Normal, PredKind.Hard => Hard,
+        _ => throw new ArgumentOutOfRangeException(nameof(kind))
+    };
+
+    public string Platforms => (InAc, InInf) switch { (true, true) => "AC / INF", (true, false) => "AC", (false, true) => "INF", _ => "—" };
+}
+
+/// <summary>表示に使ったPred取込。未取込ならSnapshotのPredImportはnull。</summary>
+public sealed record PredImportInfo(long ImportRunId, string? FeatureDataId, string? CompletedAt);
+
+public sealed record DashboardSnapshot(IReadOnlyList<ChartView> Charts, PredImportInfo? PredImport, int Pending);
 
 public static class DisplayValues
 {

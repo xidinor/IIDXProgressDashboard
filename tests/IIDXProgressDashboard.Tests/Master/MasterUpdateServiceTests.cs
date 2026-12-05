@@ -42,7 +42,7 @@ public sealed class MasterUpdateServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task UpsertPreservesIdentityHistoryAliasesAndDifficultyReferences()
+    public async Task UpsertPreservesIdentityHistoryAliasesAndPredReferences()
     {
         var first = await Service.ApplyAsync(await Prepare(Snapshot("A", "B")));
         SeedReferences();
@@ -328,16 +328,16 @@ public sealed class MasterUpdateServiceTests : IDisposable
         INSERT INTO song_aliases(tag,alias_title,normalized_alias) VALUES ('A','manual','manual');
         INSERT INTO play_history(chart_id,played_at,clear_lamp,score,miss_count,source_system,source_record_key,import_run_id)
         SELECT chart_id,'2026-01-01T00:00:00Z',0,100,NULL,'synthetic','1',1 FROM charts WHERE tag='A';
-        INSERT INTO difficulty_tables(table_id,table_code,display_name,level,play_style,gauge_type,source_name)
-        VALUES (1,'test','test',11,'SP','NORMAL','test');
-        INSERT INTO difficulty_ranks(table_id,rank_code,display_name,rank_kind,sort_order) VALUES (1,'B','B','JIRIKI',1);
-        INSERT INTO difficulty_table_entries(table_id,chart_id,rank_code) SELECT 1,chart_id,'B' FROM charts WHERE tag='A';
+        INSERT INTO import_runs(import_run_id,source_type,source_name,status) VALUES (1000,'PRED','synthetic','SUCCESS');
+        INSERT INTO pred_imports(import_run_id,sha256,row_count) VALUES (1000,'HASH',1);
+        INSERT INTO pred_entries(import_run_id,cpi_chart_id,chart_id,tag,title,difficulty,original_level,in_ac,in_inf,match_status,raw_row)
+        SELECT 1000,chart_id,chart_id,tag,'A',difficulty,COALESCE(level,1),1,1,'MATCHED','{}' FROM charts WHERE tag='A';
         """);
     private void AssertReferences()
     {
         Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM play_history h JOIN charts c USING(chart_id) WHERE c.tag='A' AND h.miss_count IS NULL AND h.clear_lamp=0 AND h.score=100;"));
         Assert.Equal("manual", Scalar("SELECT alias_title FROM song_aliases WHERE tag='A';"));
-        Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM difficulty_table_entries e JOIN charts c USING(chart_id) WHERE c.tag='A';"));
+        Assert.Equal(Scalar("SELECT COUNT(*) FROM charts WHERE tag='A';"), Scalar("SELECT COUNT(*) FROM pred_entries e JOIN charts c USING(chart_id) WHERE c.tag='A';"));
         Assert.Null(Scalar("PRAGMA foreign_key_check;"));
     }
     private void Execute(string sql)

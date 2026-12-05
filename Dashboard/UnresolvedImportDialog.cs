@@ -1,6 +1,5 @@
 using IIDXProgressDashboard.Import;
 using IIDXProgressDashboard.Matching;
-using IIDXProgressDashboard.Difficulty;
 
 namespace IIDXProgressDashboard.Dashboard;
 
@@ -8,8 +7,6 @@ namespace IIDXProgressDashboard.Dashboard;
 public sealed class UnresolvedImportDialog : Form
 {
     private readonly ManualPlayResolution service;
-    private readonly DifficultyManualResolution? difficultyService;
-    private readonly Button resolveDifficulty = new() { Text = "難易度表の関連付けを確認", AutoSize = true, Enabled = false };
     private readonly DataGridView pending = Form1.NewGrid();
     private readonly DataGridView candidates = Form1.NewGrid();
     private readonly TextBox detail = new() { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, Dock = DockStyle.Fill };
@@ -26,10 +23,9 @@ public sealed class UnresolvedImportDialog : Form
     private int generation;
     private bool saving;
 
-    public UnresolvedImportDialog(ManualPlayResolution service, DifficultyManualResolution? difficultyService = null)
+    public UnresolvedImportDialog(ManualPlayResolution service)
     {
         this.service = service;
-        this.difficultyService = difficultyService;
         Text = "未解決行の確認・手動確定";
         Size = new Size(1200, 900); MinimumSize = new Size(1000, 700);
         StartPosition = FormStartPosition.CenterParent;
@@ -49,7 +45,7 @@ public sealed class UnresolvedImportDialog : Form
         layout.Controls.Add(candidates, 0, 4);
         var action = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = true };
         var remove = new Button { Text = "この行の確定予定を取消", AutoSize = true };
-        action.Controls.AddRange([note, choose, chooseBulk, remove, resolveDifficulty]); layout.Controls.Add(action, 0, 5);
+        action.Controls.AddRange([note, choose, chooseBulk, remove]); layout.Controls.Add(action, 0, 5);
         var footer = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = true };
         footer.Controls.AddRange([save, cancel, information]); layout.Controls.Add(footer, 0, 6); Controls.Add(layout);
         CancelButton = cancel;
@@ -68,12 +64,6 @@ public sealed class UnresolvedImportDialog : Form
             decisions.Remove(review.Row.Id); bulkIds.Remove(review.Row.Id); UpdateStagedRows();
         };
         save.Click += async (_, _) => await SaveAsync();
-        resolveDifficulty.Click += (_, _) =>
-        {
-            if (difficultyService is null || pending.CurrentRow?.Tag is not PendingImport row) return;
-            using var dialog = new DifficultyResolutionDialog(difficultyService, row);
-            if (dialog.ShowDialog(this) == DialogResult.OK) { DialogResult = DialogResult.OK; Close(); }
-        };
         FormClosing += (_, e) => { if (saving) e.Cancel = true; else generation++; };
         Shown += async (_, _) => await LoadPendingAsync();
     }
@@ -137,8 +127,6 @@ public sealed class UnresolvedImportDialog : Form
 
     private void UpdateSelection()
     {
-        resolveDifficulty.Enabled = !saving && decisions.Count == 0 && difficultyService is not null
-            && pending.CurrentRow?.Tag is PendingImport { Source: "DIFFICULTY_TABLE", Entity: "DIFFICULTY_TABLE_ENTRY" };
         choose.Enabled = !saving && review?.BlockedReason is null && review?.Request is { } request
             && candidates.CurrentRow?.Tag is ChartCandidate chart && !string.IsNullOrWhiteSpace(note.Text)
             && ManualPlayResolution.Incompatibility(request, chart) is null;

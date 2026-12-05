@@ -20,10 +20,12 @@ public sealed class BetaDisplayTests
                 INSERT INTO songs(tag,title,normalized_title) VALUES ('song','Song','SONG'),('empty','Empty','EMPTY');
                 INSERT INTO charts(chart_id,tag,play_style,difficulty,level,total_notes) VALUES
                   (1,'song','SP','A',11,1000),(2,'song','DP','A',11,1000),(3,'empty','SP','B',1,NULL);
-                INSERT INTO difficulty_tables(table_id,table_code,display_name,level,play_style,gauge_type,source_name)
-                  VALUES (1,'TEST','Test',11,'SP','NORMAL','fixture');
-                INSERT INTO difficulty_ranks VALUES (1,'A','地力A','JIRIKI',1);
-                INSERT INTO difficulty_table_entries(table_id,chart_id,rank_code) VALUES (1,1,'A'),(1,3,'A');
+                INSERT INTO import_runs(import_run_id,source_type,source_name,status,completed_at)
+                  VALUES (1,'PRED','CPI_NEXT_DATA_JS','SUCCESS','2026-12-06T00:00:00Z');
+                INSERT INTO pred_imports(import_run_id,feature_data_id,sha256,row_count) VALUES (1,'fixture','HASH',1);
+                INSERT INTO pred_entries(import_run_id,cpi_chart_id,chart_id,tag,title,difficulty,original_level,
+                  easy_pred,normal_pred,hard_pred,in_ac,in_inf,match_status,raw_row)
+                  VALUES (1,10,1,'song','Song','A',11,10.5,11.2,NULL,0,1,'MATCHED','{}');
                 """);
             var legacy = Path.Combine(directory, "old.db");
             Execute(legacy, """
@@ -53,7 +55,9 @@ public sealed class BetaDisplayTests
             Assert.Equal("—", sp.History[1].Options);
             Assert.Equal(0, snapshot.Charts.Single(c => c.ChartId == 2).BestLamp);
             Assert.Null(snapshot.Charts.Single(c => c.ChartId == 3).BestLamp);
-            Assert.Equal(1, snapshot.Pending); Assert.Equal(2, Assert.Single(snapshot.Tables).Entries.Count);
+            Assert.Equal(1, snapshot.Pending); Assert.Equal(1L, snapshot.PredImport!.ImportRunId);
+            Assert.Equal(new PredValues(10.5, 11.2, null, false, true), sp.Pred);
+            Assert.Null(snapshot.Charts.Single(c => c.ChartId == 2).Pred);
             Assert.Single(DisplayValues.Visible(sp.History, true));
             var points = new[] { sp.History[0], sp.History[1], sp.History[0] with { Number = 3 } };
             Assert.Equal(new[] { 1, 3 }, DisplayValues.Visible(points, true).Select(p => p.Number));
