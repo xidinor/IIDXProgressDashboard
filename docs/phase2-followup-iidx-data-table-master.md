@@ -59,11 +59,11 @@ dotnet run --project tests/IidxMasterAudit -- --db <iidx-progress.db> --input <t
 `IidxMasterAudit --fetch`をBeta用マスターDBの複製に対して実行した。IDT 2,714曲（除外1）・17,267譜面、新規72曲。
 
 - 曲名の変化は、主に「主題 副題」の間の空白の有無だけだった。利用者が確認し、実用上支障なしと判断した。
-- 欠落候補は97曲（99譜面）。内訳は†LEGGENDARIA単独エントリー、CS 5th style等の別tag（末尾`5`など）のほか、`almagest`・`pinkrose`・`route80s`・`doitdoit`・`vanessa0`・`photon`など、同名の別tagがある曲。IDTの生成処理（textage_fetcher.py）は、正規化曲名が衝突したとき優先度の低いtagを登録しないことがあるため、これらは配信に含まれない。**確認付き無効化（`confirmMissing`）は、各tagの履歴・alias・難易度表の参照数を監査で確認してから判断する。**参照数は監査ツールの`missingSongsWithReferences`に出す。
+- 欠落候補は104曲（99譜面）。内訳は†LEGGENDARIA単独エントリー、CS 5th style等の別tag（末尾`5`など）のほか、`almagest`・`pinkrose`・`route80s`・`doitdoit`・`vanessa0`・`photon`など、同名の別tagがある曲。IDTの生成処理（textage_fetcher.py）は、正規化曲名が衝突したとき優先度の低いtagを登録しないことがあるため、これらは配信に含まれない。**確認付き無効化（`confirmMissing`）は、各tagの履歴・alias・難易度表の参照数を監査で確認してから判断する。**参照数は監査ツールの`missingSongsWithReferences`に出す。
 - 2回目の監査（level保持・参照数追加後）：`levelsPreservedFromDatabase`=2,503。欠落候補のうち履歴を持つのは5曲（`concertd` 2件、`doitdoit` 4件、`lights` 1件、`loveterc` 14件、`route80s` 1件）で、alias・難易度表の参照はない。利用者がRemyWikiで確認した結果、これらは過去の譜面変更（DPのみ／SPのみの難易度変更、譜面差し替え、その組合せ）による旧譜面のtagだった。IDTにはそれぞれ同名の現行tag（`concert`、`doit_emp`、`lightscs`、`loveter`、`r80s_emp`。いずれもAC/INF収録）がある。
 - ChartResolverは非アクティブ譜面も過去履歴の候補に含めるため、旧tagを無効化しても既存履歴と照合結果は変わらない。旧譜面の正当な履歴か誤照合かは、監査ツールの`missingSongPlayChecks`（記録時level/Notesと旧tag・現行tagの比較）で判定する。
 - 3回目の監査：5曲・22件はすべて`INDISTINGUISHABLE`（記録時level/Notesが旧tag・現行tagの両方と一致）。利用者がRemyWikiで改定時期を確認した結果、改定はIIDX11 RED〜19 Lincle（2004〜2011年頃）で、22件のプレイ日時（2025-09〜2026-07、INFINITAS）より前だった。INFINITASでは改定後の譜面しか遊べないため、**22件は現行tagの履歴**と判断した（2026-12-06、利用者承認）。旧Textage DBで同名複数tagの手動選択時に旧tagが選ばれた経緯と考えられる。
-- 欠落候補97曲の扱い（2026-12-06、利用者判断）：末尾`5`のtagは過去CSの5KEY譜面（5keyオプションで遊べた譜面）で不要。残りは†LEGGENDARIA単独エントリーと、現行バージョンで遊べない曲（初期の当時AC 5KEY相当、版権で収録不可など）。すべて無効化してよい。
+- 欠落候補104曲の扱い（2026-12-06、利用者判断）：末尾`5`のtagは過去CSの5KEY譜面（5keyオプションで遊べた譜面）で不要。残りは†LEGGENDARIA単独エントリーと、現行バージョンで遊べない曲（初期の当時AC 5KEY相当、版権で収録不可など）。すべて無効化してよい。
 - `LEVEL_SCALE_UNVERIFIED`は2,503譜面。上記の`PreserveExistingLevel`により、既存の検証済みlevelは反映後も残る（`levelsPreservedFromDatabase`）。
 
 ## 譜面改定前tagの履歴付替え
@@ -91,13 +91,17 @@ dotnet run --project tests/IidxMasterMigrate -- --db <既存DB> --out <新しい
 
 手順は、複製 → v3移行 → IDTマスター反映（無効化なし） → 5曲の付替え → 欠落候補の参照確認 → 参照が無ければ確認付き無効化。参照が残る場合は無効化せず、終了コード2で止まる。
 
+## 移行の実施結果（2026-12-06、利用者環境）
+
+`IidxMasterMigrate --fetch`で、Beta用DBの新しい複製へ移行した（原本は変更なし）。マスター反映run 27、付替えrun 28で22件を現行tagへ付け替え、`referencedMissingSongs`は空、104曲・99譜面を確認付きで無効化した。無効化したtagは監査時の欠落候補と同一。内訳は、†LEGGENDARIA単独時代のエントリー、譜面改定で古い情報になった旧tag（付替え済みの5曲を含む）、過去CSの5KEY譜面、現行バージョンで遊べない曲（利用者確認）。
+
 ## 検証
 
 - 合成fixture：[IidxDataTableMasterTests](../tests/IIDXProgressDashboard.Tests/Master/IidxDataTableMasterTests.cs)（解析、収録フラグ、旧段階level、除外tag、不正入力の全体拒否、Textageからの切替でのchart_id・履歴保持、所有範囲の引き継ぎと確認付き無効化、フラグ保持、元バイト列の変更耐性、2巡取得、ローカル原本の非変更）。[DatabaseTests](../tests/IIDXProgressDashboard.Tests/DatabaseTests.cs)はv3の版数と、移行後の既存曲のフラグがNULLであることに更新した。
 - 実データ：2026-12-04配信のIDT（2,715曲）とCPI:Next data.js（4,172譜面）を別途スクリプトで突合した。url付き4,088行のtagはすべてIDTに存在し、levelも一致した。url空欄の84行も、同名の他譜面から一意にtagが決まった。
 - 初回コミット（9b09c85・cf32aed）：利用者のWindows環境で`dotnet test`全558件成功、監査ツールの実行も確認済み。
 - level保持（`PreserveExistingLevel`）と監査の参照数追加（6f215d5）：利用者環境で監査ツールの実行を確認済み。
-- 履歴付替え（`ChartRevisionRelink`、[テスト](../tests/IIDXProgressDashboard.Tests/Import/ChartRevisionRelinkTests.cs)）と移行ツールは、.NET SDKのない環境で作成したため、ビルド・テストは未実行。
+- 履歴付替え（`ChartRevisionRelink`、[テスト](../tests/IIDXProgressDashboard.Tests/Import/ChartRevisionRelinkTests.cs)）と移行ツール（5ed24bc）：利用者環境で`dotnet build`成功、`dotnet test`全564件成功、実DB複製への移行を確認。
 
 ## 残課題
 
