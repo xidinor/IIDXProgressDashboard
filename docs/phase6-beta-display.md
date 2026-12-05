@@ -55,6 +55,16 @@ dotnet artifacts/beta-preview/IIDXProgressDashboard.dll --prepare-beta artifacts
 
 失敗した準備を自動的に初期化・やり直ししない。エラー、INI、DB、バックアップを残す。新しい配置先での準備し直しは別の表示用コピーであり、以前の表示用DBと結合しない。継続取込の運用画面は後続で、保存済みGUIDを維持してImporterへ渡す。競合を回避する目的でGUIDを変更しない。
 
+### 旧履歴の再取込（2026-12-06追加）
+
+照合規則やマスターを更新した後、保留中の旧履歴行を照合し直すには、**アプリを閉じて**準備済みの配置先で次を実行する。
+
+```powershell
+dotnet artifacts/beta-preview/IIDXProgressDashboard.dll --reimport-legacy
+```
+
+[BetaLegacyReimport](../Dashboard/BetaLegacyReimport.cs)は、INIの`SourceId`・`Legacy`（準備時に保存した旧履歴のコピー）・`Database`だけを使い、新しいGUIDを発行しない。INI・DB・旧履歴コピーのどれかが無ければ何もしない（新しいDBを作らない）。既存DBのスキーマ検証と必要なMigrationを行い、Phase 3のImporterへ渡す。登録済みの元行は重複、保留中で元行が不変の行は現在の照合規則で再照合される。バックアップは`backups/`へ作られる。結果は`legacy-reimport-result.txt`、失敗は`legacy-reimport-error.txt`に書く。`--prepare-beta`とは別のロックファイル（`legacy-reimport.lock`）で同時実行を拒否する。
+
 通常起動はINIを読み、既存DBのmigration情報を確認する。DB不在・空DB・旧DBはエラーにし、空DBを自動生成しない。既知DBのMigrationには既存Runnerのバックアップ契約が適用される。バックアップからの復旧はアプリを閉じ、現在のDBを別名へ保全してから行う。INIのSourceIdとDBの取込記録の組を保持する。
 
 ## 画面と実装
