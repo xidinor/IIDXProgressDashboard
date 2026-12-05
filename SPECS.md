@@ -22,7 +22,7 @@ flowchart LR
 - 曲の識別は`songs.tag`、譜面の内部識別は`charts.chart_id`。外部との標準的な譜面識別は`(tag, play_style, difficulty)`で一意とする。SP/DPとB/N/H/A/Lを区別し、曲名、level、Notesを内部IDにしない。履歴の取得・集計は`chart_id`単位。
 - `play_history`には実プレイのスコア、ランプ、BP、日時、取得できた当時のlevel・Notesとオプション等を保存する。不明な任意項目はNULLとし、BP 0とは区別する。元データは`raw_data`に保全し、通常の集計には変換済み列を使う。
 - 再計算可能な最高ランプ、ベストスコア、最小BP、最終日時、回数、Score Rate、DJ LEVELと進捗は初期実装で永続化しない。元の実スコアと当時Notesを書き換えない。
-- DDLの正本は[001_initial.sql](Database/Migrations/001_initial.sql)と[002_external_song_ids.sql](Database/Migrations/002_external_song_ids.sql)。`schema_migrations`で版を管理する。SQLite外部キーは接続ごとに有効化し、SQL値にはパラメーターを使う。スキーマと変更・復旧の説明は[Phase 1](docs/phase1.md)を参照。
+- DDLの正本は[001_initial.sql](Database/Migrations/001_initial.sql)、[002_external_song_ids.sql](Database/Migrations/002_external_song_ids.sql)、[003_song_availability.sql](Database/Migrations/003_song_availability.sql)。`schema_migrations`で版を管理する。SQLite外部キーは接続ごとに有効化し、SQL値にはパラメーターを使う。スキーマと変更・復旧の説明は[Phase 1](docs/phase1.md)を参照。
 - `external_song_ids`は既存tagへの補助対応であり、内部song_idを新設しない。IDが変わっても保存済み履歴を自動付替えしない。
 
 ### ランプと未プレイ
@@ -42,7 +42,7 @@ RefluxのPFCは7。ランプ0の**履歴あり**はプレイ済みで、**履歴
 
 ## マスター取得・更新・照合
 
-楽曲・譜面マスターはTextageの対象入力を検査・解析し、完全性と更新所有範囲を確認したうえで反映する。songsはtag、chartsは`(tag, play_style, difficulty)`をキーにUPSERTし、既存`chart_id`と履歴参照を維持する。完全取得で対象範囲から消えた曲・譜面は`is_active=0`とし、再登場時は同じ識別子で再有効化する。不完全取得・取得障害・不正入力から一括非アクティブ化を推測しない。
+楽曲・譜面マスターの入力元は[IIDX関連データ](https://chinimuruhi.github.io/IIDX-Data-Table/)（Textage由来、曲単位の`in_ac`/`in_inf`付き）へ移行中で、従来のTextage直接解析も同じ反映処理を使う。入力を全件検査し、完全性と更新所有範囲を確認したうえで反映する。所有範囲は両入力元の最新成功runをまたいで引き継ぐ。`songs.in_ac`/`in_inf`は曲単位の収録で、NULLは未取得、0は未収録を表す。収録情報を持たない入力元は既存値を消さない。詳細は[入力元切替の追補](docs/phase2-followup-iidx-data-table-master.md)。songsはtag、chartsは`(tag, play_style, difficulty)`をキーにUPSERTし、既存`chart_id`と履歴参照を維持する。完全取得で対象範囲から消えた曲・譜面は`is_active=0`とし、再登場時は同じ識別子で再有効化する。不完全取得・取得障害・不正入力から一括非アクティブ化を推測しない。
 
 曲名は原表記と照合用正規化を分ける。共通のTitleNormalizer、aliasとChartResolverは曲名・tag・譜面条件・取得できたlevel/Notesを照合する。候補なし、複数候補、不正difficulty、level/Notes矛盾は理由と元行を`unresolved_imports`へ送る。非アクティブ譜面も過去履歴の候補にできる。外部楽曲IDは補助証拠とし、主経路と別曲を指す矛盾や外部側のみの一致は自動確定しない。確定済みのカタログ外18タグは完全一致で候補から除外し、診断を残す。詳細は[Phase 2](docs/phase2.md)。
 

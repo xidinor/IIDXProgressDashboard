@@ -1,0 +1,67 @@
+# マスター入力元のIIDX関連データへの切替（Phase 2追補）
+
+対象：2026-12-05の再編方針（非公式難易度表からCPI:Nextへの移行の前段）。ブランチ`claude/idt-master-source`。今回はAPI・Migration・合成テスト・監査ツールまでで、画面への接続とPred区分は後続。
+
+## 目的と背景
+
+これまでの楽曲・譜面マスターは、Textageの配信JSを独自に解析して作っていた。そのため曲単位のAC/INFINITAS収録が分からず、INFINITASに旧譜面が残る曲の扱いが不明確だった。[IIDX関連データ](https://chinimuruhi.github.io/IIDX-Data-Table/)（以下IDT）は、同じTextage由来のデータを曲ID付きで配信している。収録フラグ`in_ac`/`in_inf`を持ち、INFINITAS旧譜面は別tag（例：DEEP ROAR `deeproar`=INF、`dproar30`=AC）として分けている。CPI:Nextも譜面URLにこのtagを使っているため、曲名を使わない突合の基盤になる。
+
+## 構成
+
+```mermaid
+flowchart LR
+  F[title / textage-tag / song-info / chart-info / version.json] --> P[IidxDataTableMasterProvider]
+  P --> S[IidxDataTableMasterSnapshot]
+  S --> U[MasterUpdateService.PrepareIidxDataTableAsync]
+  T[Textage直接解析（従来）] --> U2[MasterUpdateService.PrepareAsync]
+  U --> A[ApplyAsync（共通）]
+  U2 --> A
+  A --> D[(songs + in_ac/in_inf, charts)]
+```
+
+- [IidxDataTableMasterProvider](../Master/IidxDataTableMasterProvider.cs)：5ファイルを取得（2巡取得でバイト一致を確認）またはローカルから読み、全件検証して候補を作る。
+- [MasterUpdateService](../Master/MasterUpdateService.cs)：入力元ごとの検証のあと、所有範囲・差分・反映を共通処理`PrepareCore`/`ApplyAsync`で行う。
+- [003_song_availability.sql](../Database/Migrations/003_song_availability.sql)：`songs.in_ac`/`in_inf`を追加（スキーマv3）。
+- [MasterExclusions](../Master/MasterExclusions.cs)：承認済みの除外18tagを両入力元で共有。
+- [IidxMasterAudit](../tests/IidxMasterAudit/Program.cs)：実DBの一時複製に対して変更案を作り、差分を表示する任意ツール。
+
+## 設計判断
+
+| 項目 | 判断 | 理由 |
+| --- | --- | --- |
+| 入力ファイル | `all.json`を使わず、ID共通の個別ファイルを結合 | 2026-12-04配信の`all.json`は2,715件中2,713件がtitle・tag等を欠いていた。個別ファイルはID集合が一致する |
+| 曲キー | 引き続き`songs.tag`（Textage tag）。IDT IDは主キーにしない | 既存の`chart_id`・履歴・aliasをそのまま維持するため |
+| 収録フラグ | 曲単位の`in_ac`/`in_inf`。NULL=未取得、0=未収録 | IDTの値は曲単位。譜面単位の収録（LEGGENDARIAだけAC等）はCPI:Nextで扱う |
+| 収録を持たない入力元 | Textage直接解析の反映では既存フラグを消さない（`COALESCE`） | 入力元を戻しても、取得済みの情報を失わない |
+| level | AC/INFのどちらにも無い曲はNULL＋`LEVEL_SCALE_UNVERIFIED`診断 | IDTはTextageの12段階flagを持たず、CS専用曲の旧段階値を12段階として保存しないため |
+| notes欠落 | 総ノーツ数NULL＋`NOTES_MISSING`診断 | 新曲などで未記載の場合がある。0や推測値で埋めない |
+| 所有範囲 | Textage版とIDT版の最新成功runをまたいで引き継ぐ | 同じtag・譜面キーの意味を共有する。旧入力元が所有した曲がIDTに無ければ「欠落候補」として確認を求める |
+| 監査 | 変更案に`TitleChanges`（曲名の変化）と`UncoveredSongs`（入力に無く、所有範囲外のため変更しない有効曲）を追加 | 入力元切替の影響を、反映前に確認するため。どちらも反映では変更しない |
+| version | IDTの-1を`CS`、0以上を`version.json`の名前。`sort_index`はIDTの値 | 従来のTextage版番号とは並び順が異なる場合がある |
+
+欠落の無効化は従来どおり`confirmMissing`の明示が必要で、取得失敗・不完全入力から推測しない。
+
+## 移行時の注意
+
+- 既存の新形式DB（v2）は、初回接続時にバックアップを作ってからv3へ移行する。既存行の`in_ac`/`in_inf`はNULLのまま。
+- IDTの曲名はTextageの「主題＋副題」を空白なしで連結しているため、従来の解析結果と表記が変わる曲がある。照合キー（正規化曲名）も変わるので、反映前に`TitleChanges`を確認する。過去の旧名で取り込む履歴にはaliasが必要になる場合がある。
+- IDTはTextageの`†LEGGENDARIA`単独の曲エントリーを取り込んでいない。従来DBにこの種のtagがあれば`MissingSongs`か`UncoveredSongs`に出る。確認前に無効化はしない。
+
+監査ツールの例（原本DBは読取専用で複製し、一時複製だけを変更する）：
+
+```powershell
+dotnet run --project tests/IidxMasterAudit -- --db <iidx-progress.db> --fetch
+dotnet run --project tests/IidxMasterAudit -- --db <iidx-progress.db> --input <title.json等を保存したフォルダ>
+```
+
+## 検証
+
+- 合成fixture：[IidxDataTableMasterTests](../tests/IIDXProgressDashboard.Tests/Master/IidxDataTableMasterTests.cs)（解析、収録フラグ、旧段階level、除外tag、不正入力の全体拒否、Textageからの切替でのchart_id・履歴保持、所有範囲の引き継ぎと確認付き無効化、フラグ保持、元バイト列の変更耐性、2巡取得、ローカル原本の非変更）。[DatabaseTests](../tests/IIDXProgressDashboard.Tests/DatabaseTests.cs)はv3の版数と、移行後の既存曲のフラグがNULLであることに更新した。
+- 実データ：2026-12-04配信のIDT（2,715曲）とCPI:Next data.js（4,172譜面）を別途スクリプトで突合した。url付き4,088行のtagはすべてIDTに存在し、levelも一致した。url空欄の84行も、同名の他譜面から一意にtagが決まった。
+- **未実施**：この変更は.NET SDKのない環境で作成したため、`dotnet build`と`dotnet test`をまだ実行していない。Windows環境でのビルド・全件テストと、`IidxMasterAudit`による実DBの差分確認が必要。
+
+## 残課題
+
+- マスター更新を画面から実行する導線（従来のTextage版にも未接続）。
+- IDTの二重tag（PALETTE `palette`/`pallete`、Τέλος、TEKNO KEISER、二人ノ廃城幽踊宴、uen）の同一曲扱い。既存履歴がどちらに付いているかを監査結果で確認してから決める。
+- Reflux照合でINFINITAS収録曲を優先する処理（`in_inf`の利用）と、CPI:Next data.jsの取込・Pred区分は後続。
