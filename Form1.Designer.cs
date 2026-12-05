@@ -28,20 +28,19 @@
         /// </summary>
         private void InitializeComponent()
         {
-            cmbLevel = new ComboBox();
+            cmbPredKind = new ComboBox();
             dgvStats = new DataGridView();
             btnLoad = new Button();
             ((System.ComponentModel.ISupportInitialize)dgvStats).BeginInit();
             SuspendLayout();
             // 
-            // cmbLevel
+            // cmbPredKind
             // 
-            cmbLevel.FormattingEnabled = true;
-            cmbLevel.Items.AddRange(new object[] { "11", "12" });
-            cmbLevel.Location = new Point(12, 12);
-            cmbLevel.Name = "cmbLevel";
-            cmbLevel.Size = new Size(151, 23);
-            cmbLevel.TabIndex = 0;
+            cmbPredKind.FormattingEnabled = true;
+            cmbPredKind.Location = new Point(12, 12);
+            cmbPredKind.Name = "cmbPredKind";
+            cmbPredKind.Size = new Size(151, 23);
+            cmbPredKind.TabIndex = 0;
             // 
             // dgvStats
             // 
@@ -68,7 +67,7 @@
             ClientSize = new Size(947, 570);
             Controls.Add(btnLoad);
             Controls.Add(dgvStats);
-            Controls.Add(cmbLevel);
+            Controls.Add(cmbPredKind);
             Name = "Form1";
             Text = "Form1";
             Load += Form1_Load;
@@ -78,7 +77,7 @@
 
         #endregion
 
-        private ComboBox cmbLevel;
+        private ComboBox cmbPredKind;
         private DataGridView dgvStats;
         private Button btnLoad;
     }

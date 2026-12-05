@@ -32,6 +32,6 @@
 
 コード変更時の基本確認は`dotnet build IIDXProgressDashboard.sln`。テストは変更した責務と直接の接合点を優先し、共通モデル・DBスキーマ・Resolverなど広い契約を変えたとき、Phase完了判定やPR前には影響に応じて範囲を広げる。全件テストのコマンドは`dotnet test tests/IIDXProgressDashboard.Tests/IIDXProgressDashboard.Tests.csproj`。文書のみの変更ではビルド不要。今回実行していないテストを成功と報告しない。
 
-変更機能に応じ、DB制約と復旧、マスターのID維持と不完全取得、同名・SP/DP・alias・level/Notes不一致、再取込と別元行、旧ランプと分精度、BP NULL/0、UTC/Local、難易度表の表別原子性、履歴なしの表示を検証する。配布フェーズは対象RIDのself-contained / single-file publishに加え、Python・旧2DBのない環境で起動・取込・表示を確認する。GAC参照とWebView2の配布条件も確認する。
+変更機能に応じ、DB制約と復旧、マスターのID維持と不完全取得、同名・SP/DP・alias・level/Notes不一致、再取込と別元行、旧ランプと分精度、BP NULL/0、UTC/Local、Pred取込の全体拒否と照合、履歴なしの表示を検証する。配布フェーズは対象RIDのself-contained / single-file publishに加え、Python・旧2DBのない環境で起動・取込・表示を確認する。GAC参照の配布条件も確認する。
 
 完了報告には、変更と満たした仕様・Phase、今回の検証結果、未実施の確認、DB互換性・データへの影響、残課題を記す。部分実装やビルド成功だけでv1完了とは報告しない。

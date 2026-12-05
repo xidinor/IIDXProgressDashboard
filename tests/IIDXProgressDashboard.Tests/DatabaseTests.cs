@@ -21,8 +21,8 @@ public sealed class DatabaseTests : IDisposable
         using var reopened = Database.OpenConnection();
         Assert.Equal(1L, Scalar(reopened, "PRAGMA foreign_keys;"));
         Assert.Equal(1L, Scalar(reopened, "SELECT COUNT(*) FROM schema_migrations WHERE version=1;"));
-        Assert.Equal(13L, Scalar(reopened, "SELECT COUNT(*) FROM sqlite_schema WHERE type='table';"));
-        Assert.Equal(4L, Scalar(reopened, "SELECT COUNT(*) FROM schema_migrations;"));
+        Assert.Equal(10L, Scalar(reopened, "SELECT COUNT(*) FROM sqlite_schema WHERE type='table';"));
+        Assert.Equal(5L, Scalar(reopened, "SELECT COUNT(*) FROM schema_migrations;"));
         Assert.Equal(2L, Scalar(reopened, "SELECT COUNT(*) FROM play_history;"));
         Assert.Equal(1L, Scalar(reopened, "SELECT COUNT(*) FROM play_history WHERE miss_count IS NULL;"));
         Assert.Equal(1L, Scalar(reopened, "SELECT COUNT(*) FROM play_history WHERE miss_count=0;"));
@@ -52,25 +52,58 @@ public sealed class DatabaseTests : IDisposable
     }
 
     [Fact]
-    public void ChartIdentityAndGaugeTablesRemainIndependent()
+    public void ChartIdentityAndPredEntriesRemainIndependent()
     {
-        // 同じ曲の別譜面と、同じ譜面のNORMAL/HARD別評価を登録する。
+        // 同じ曲の別譜面と、取込ごとに別行で保存されるPredを登録する。
         Database.Initialize();
         using var connection = Database.OpenConnection();
         Seed(connection);
         Execute(connection, """
             INSERT INTO charts(tag,play_style,difficulty) VALUES ('test','SP','H'),('test','SP','L'),('test','DP','A');
-            INSERT INTO difficulty_tables(table_id,table_code,display_name,level,play_style,gauge_type,source_name)
-            VALUES (1,'sp11n','Normal',11,'SP','NORMAL','test'),(2,'sp11h','Hard',11,'SP','HARD','test');
-            INSERT INTO difficulty_ranks(table_id,rank_code,display_name,rank_kind,sort_order)
-            VALUES (1,'B','B','JIRIKI',2),(2,'C','C','JIRIKI',1);
-            INSERT INTO difficulty_table_entries(table_id,chart_id,rank_code) VALUES (1,1,'B'),(2,1,'C');
+            INSERT INTO import_runs(import_run_id,source_type,source_name,status) VALUES (2,'PRED','test','SUCCESS'),(3,'PRED','test','SUCCESS');
+            INSERT INTO pred_imports(import_run_id,sha256,row_count) VALUES (2,'A',1),(3,'B',2);
+            INSERT INTO pred_entries(import_run_id,cpi_chart_id,chart_id,tag,title,difficulty,original_level,normal_pred,in_ac,in_inf,match_status,raw_row)
+            VALUES (2,10,1,'test','Test','A',11,11.5,1,1,'MATCHED','{}'),(3,10,1,'test','Test','A',11,11.6,1,1,'MATCHED','{}'),
+                   (3,11,NULL,NULL,'Other','A',12,NULL,1,0,'UNMATCHED','{}');
             """);
         Assert.Equal(4L, Scalar(connection, "SELECT COUNT(*) FROM charts;"));
-        Assert.Equal(2L, Scalar(connection, "SELECT COUNT(*) FROM difficulty_table_entries WHERE chart_id=1;"));
-        // 他の難易度表にしか存在しないランクを参照できないことも確認する。
-        Assert.Throws<SqliteException>(() => Execute(connection,
-            "UPDATE difficulty_table_entries SET rank_code='B' WHERE table_id=2;"));
+        Assert.Equal(2L, Scalar(connection, "SELECT COUNT(*) FROM pred_entries WHERE chart_id=1;"));
+        Assert.Equal(0L, Scalar(connection, "SELECT COUNT(*) FROM sqlite_schema WHERE name LIKE 'difficulty%';"));
+        // 照合状態とchart_idの組合せ、参照中の譜面の削除をDB制約で拒否する。
+        Assert.Throws<SqliteException>(() => Execute(connection, "UPDATE pred_entries SET chart_id=NULL WHERE cpi_chart_id=10;"));
+        Assert.Throws<SqliteException>(() => Execute(connection, "UPDATE pred_entries SET chart_id=1 WHERE cpi_chart_id=11;"));
+        Assert.Throws<SqliteException>(() => Execute(connection, "DELETE FROM play_history; DELETE FROM charts WHERE chart_id=1;"));
+    }
+
+    [Fact]
+    public void UpgradeDropsDifficultyTablesAndTheirUnresolvedRowsOnly()
+    {
+        using var connection = CreateVersionOne();
+        Seed(connection);
+        Execute(connection, """
+            INSERT INTO import_runs(import_run_id,source_type,source_name,status) VALUES (2,'DIFFICULTY_TABLE','sp12n','SUCCESS');
+            INSERT INTO difficulty_tables(table_id,table_code,display_name,level,play_style,gauge_type,source_name)
+            VALUES (1,'sp11n','Normal',11,'SP','NORMAL','test');
+            INSERT INTO difficulty_ranks(table_id,rank_code,display_name,rank_kind,sort_order) VALUES (1,'B','B','JIRIKI',1);
+            INSERT INTO difficulty_table_entries(table_id,chart_id,rank_code,import_run_id) VALUES (1,1,'B',2);
+            INSERT INTO unresolved_imports(import_run_id,source_system,entity_type,reason_code,status) VALUES
+              (2,'DIFFICULTY_TABLE','DIFFICULTY_TABLE_ENTRY','TITLE_NOT_FOUND','PENDING'),
+              (2,'DIFFICULTY_TABLE','DIFFICULTY_TABLE_ENTRY','TITLE_NOT_FOUND','RESOLVED'),
+              (1,'TEST','PLAY_HISTORY','TITLE_NOT_FOUND','PENDING');
+            """);
+        new MigrationRunner().Run(connection);
+        Assert.Equal(5L, Scalar(connection, "SELECT MAX(version) FROM schema_migrations;"));
+        Assert.Equal(0L, Scalar(connection, "SELECT COUNT(*) FROM sqlite_schema WHERE name LIKE '%difficulty%';"));
+        Assert.Equal("TEST", Scalar(connection, "SELECT group_concat(source_system) FROM unresolved_imports;"));
+        // 難易度表取込の監査行と履歴は残す。
+        Assert.Equal(2L, Scalar(connection, "SELECT COUNT(*) FROM import_runs;"));
+        Assert.Equal(2L, Scalar(connection, "SELECT COUNT(*) FROM play_history;"));
+        Assert.Null(Scalar(connection, "PRAGMA foreign_key_check;"));
+        // 移行前バックアップには難易度表が残る。
+        using var backup = new SqliteConnection($"Data Source={Assert.Single(Directory.GetFiles(directory, "*.bak"))};Mode=ReadOnly;Pooling=False");
+        backup.Open();
+        Assert.Equal(1L, Scalar(backup, "SELECT COUNT(*) FROM difficulty_table_entries;"));
+        Assert.Equal(3L, Scalar(backup, "SELECT COUNT(*) FROM unresolved_imports;"));
     }
 
     [Theory]
@@ -120,7 +153,7 @@ public sealed class DatabaseTests : IDisposable
         // 失敗原因を除去すると、同じ接続で初期化をやり直せることを確認する。
         Execute(connection, "DROP VIEW temp.songs;");
         new MigrationRunner().Run(connection);
-        Assert.Equal(4L, Scalar(connection, "SELECT COUNT(*) FROM schema_migrations;"));
+        Assert.Equal(5L, Scalar(connection, "SELECT COUNT(*) FROM schema_migrations;"));
     }
 
     [Theory]
@@ -134,7 +167,7 @@ public sealed class DatabaseTests : IDisposable
         Seed(connection);
         new MigrationRunner().Run(connection);
         new MigrationRunner().Run(connection);
-        Assert.Equal(4L, Scalar(connection, "SELECT MAX(version) FROM schema_migrations;"));
+        Assert.Equal(5L, Scalar(connection, "SELECT MAX(version) FROM schema_migrations;"));
         Assert.Equal(2L, Scalar(connection, "SELECT COUNT(*) FROM play_history WHERE chart_id=1;"));
         var backupPath = Assert.Single(Directory.GetFiles(directory, "*.bak"));
         using var backup = new SqliteConnection($"Data Source={backupPath};Mode=ReadOnly;Pooling=False");
@@ -163,7 +196,7 @@ public sealed class DatabaseTests : IDisposable
         Assert.Single(Directory.GetFiles(directory, "*.bak"));
         Execute(connection, "DROP TRIGGER temp.fail_version;");
         new MigrationRunner().Run(connection);
-        Assert.Equal(4L, Scalar(connection, "SELECT MAX(version) FROM schema_migrations;"));
+        Assert.Equal(5L, Scalar(connection, "SELECT MAX(version) FROM schema_migrations;"));
     }
 
     [Theory]

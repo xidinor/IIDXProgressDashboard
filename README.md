@@ -24,7 +24,7 @@ dotnet test tests/IIDXProgressDashboard.Tests/IIDXProgressDashboard.Tests.csproj
 ## データと実装
 
 - 曲はsongs.tag、譜面はcharts.chart_idで識別します。実プレイを保存し、最高値・直近値・進捗は履歴から計算します。
-- 入力は楽曲・譜面マスター、非公式難易度表、旧形式SQLite履歴、Reflux Session TSVです。Pickleの直接取込、best一覧からの履歴生成は行いません。
+- 入力は楽曲・譜面マスター、CPI:Next Pred（data.js）、旧形式SQLite履歴、Reflux Session TSVです。Pickleの直接取込、best一覧からの履歴生成は行いません。
 - `data/` の原本は保全し、表示用DBへ別途取り込みます。個人DB・入力・INIはGitへ登録しません。
 - Pythonは移植元資料です。新しい通常画面は既存C#の取込・DB基盤と接続し、Pythonを実行しません。
 
@@ -34,8 +34,9 @@ dotnet test tests/IIDXProgressDashboard.Tests/IIDXProgressDashboard.Tests.csproj
 |2 マスター・照合|[Phase 2](docs/phase2.md)|
 |3 旧履歴|[Phase 3](docs/phase3.md)|
 |4 Reflux|[Phase 4](docs/phase4.md)|
-|5 非公式難易度表|[Phase 5](docs/phase5.md)|
+|5 非公式難易度表（v5で廃止）|[Phase 5](docs/phase5.md)|
 |6 UI接続|[Phase 6](docs/phase6.md)|
+|CPI:Next Pred|[取込](docs/phase7-cpi-pred-import.md)・[区分表示](docs/phase7-pred-band-view.md)|
 |7 配布・旧依存除去|後続|
 
 現行の設計契約は [SPECS.md](SPECS.md)、Phase文書と実装・検証の原記録は[文書案内](docs/README.md)、作業ルールは [AGENTS.md](AGENTS.md) を参照してください。ライセンスは [MIT License](LICENSE.txt) です。

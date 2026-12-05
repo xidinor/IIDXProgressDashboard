@@ -13,6 +13,8 @@
 
 各統合解説の「原記録」には、分かれていた実装説明、入力契約、実データ調査、合成・実入力の検証結果、JSON証跡を列挙した。これらは当時の状態を示す詳細記録として保持し、統合解説から参照する。整理前の[SPECS.md全文](archive/specs-v1-before-consolidation.md)と[AGENTS.md全文](archive/agents-before-consolidation.md)も保存した。原記録にある「未確定」「次の工程」と現状が食い違うときは日付と後続記録を確認する。
 
+2026-12-06の追補：[Pred区分表示と非公式難易度表の廃止](phase7-pred-band-view.md)。スキーマv5、画面の区分・絞込み、削除した機能とデータを記す。Phase 5の文書は廃止前の記録として残す。
+
 2026-12-06の追補：[CPI:Next Predの取込](phase7-cpi-pred-import.md)。スキーマv4（Pred保存）、tagでの照合、INFINITAS入力用の別名登録、`--import-pred`を記す。
 
 2026-12-06の追補：[INFINITAS入力の同名tag解消](phase2-followup-infinitas-scoped-matching.md)。譜面改定の旧tagやAC/INF別tagで同名曲が並ぶ場合の照合規則を記す。

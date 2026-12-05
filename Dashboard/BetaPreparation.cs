@@ -15,7 +15,7 @@ public static class BetaPreparation
         var settings = new BetaSettings(directory, "iidx-progress.db", "legacy-history.db", Guid.NewGuid(), false);
         if (File.Exists(Path.Combine(directory, BetaSettings.FileName)) || File.Exists(settings.DatabasePath) || File.Exists(settings.LegacyPath))
             throw new IOException("既存のベータ設定またはDBがあります。新しい配置先で準備してください。既存データは上書きしません。");
-        // seedはPhase 1～5で準備した新形式マスター・難易度表DB。個人履歴入りseedを混ぜない。
+        // seedはPhase 1～5で準備した新形式マスターDB。個人履歴入りseedを混ぜない。
         using (var source = OpenReadOnly(seed))
         using (var command = source.CreateCommand())
         {

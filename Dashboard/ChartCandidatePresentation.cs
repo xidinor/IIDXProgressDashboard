@@ -2,7 +2,7 @@ using IIDXProgressDashboard.Matching;
 
 namespace IIDXProgressDashboard.Dashboard;
 
-/// <summary>履歴・難易度表の候補画面で、曲の判断材料と欠損表示を揃える。</summary>
+/// <summary>履歴の候補画面で、曲の判断材料と欠損表示を揃える。</summary>
 internal static class ChartCandidatePresentation
 {
     internal static void AddColumns(DataGridView grid)

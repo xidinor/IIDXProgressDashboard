@@ -36,17 +36,15 @@ public sealed class Phase2IntegrationTests : IDisposable
     {
         await Service.ApplyAsync(await Service.PrepareAsync(Acquire));
         new SongAliasRepository(Database, Backups).Register("song", "Ａlias　Name");
-        // 履歴と難易度表は後続Importerの代わりに合成参照だけを準備する。
+        // 履歴とPredは後続Importerの代わりに合成参照だけを準備する。
         Execute("""
             INSERT INTO play_history(chart_id,played_at,clear_lamp,score,miss_count,source_system,source_record_key,import_run_id)
             SELECT chart_id,'2026-01-01T00:00:00Z',0,100,NULL,'synthetic','1',1
             FROM charts WHERE tag='song' AND play_style='SP' AND difficulty='A';
-            INSERT INTO difficulty_tables(table_id,table_code,display_name,level,play_style,gauge_type,source_name)
-            VALUES (1,'test','test',11,'SP','NORMAL','test');
-            INSERT INTO difficulty_ranks(table_id,rank_code,display_name,rank_kind,sort_order)
-            VALUES (1,'B','B','JIRIKI',1);
-            INSERT INTO difficulty_table_entries(table_id,chart_id,rank_code)
-            SELECT 1,chart_id,'B' FROM charts WHERE tag='song' AND play_style='SP' AND difficulty='A';
+            INSERT INTO import_runs(import_run_id,source_type,source_name,status) VALUES (1000,'PRED','synthetic','SUCCESS');
+            INSERT INTO pred_imports(import_run_id,sha256,row_count) VALUES (1000,'HASH',1);
+            INSERT INTO pred_entries(import_run_id,cpi_chart_id,chart_id,tag,title,difficulty,original_level,in_ac,in_inf,match_status,raw_row)
+            SELECT 1000,1,chart_id,'song','Song','A',11,1,1,'MATCHED','{}' FROM charts WHERE tag='song' AND play_style='SP' AND difficulty='A';
             """);
     }
 
@@ -143,8 +141,8 @@ public sealed class Phase2IntegrationTests : IDisposable
 
     // 失敗ログは追加されるため、保全対象テーブルの全列・全行を比較する。
     private string DomainState() => JsonSerializer.Serialize(new[] { "songs", "charts", "play_history", "song_aliases",
-        "difficulty_tables", "difficulty_ranks", "difficulty_table_entries" }.Select(ReadTable));
-    private string References() => JsonSerializer.Serialize(new[] { "play_history", "song_aliases", "difficulty_table_entries" }.Select(ReadTable));
+        "pred_imports", "pred_entries" }.Select(ReadTable));
+    private string References() => JsonSerializer.Serialize(new[] { "play_history", "song_aliases", "pred_entries" }.Select(ReadTable));
     private object[][] ReadTable(string table)
     {
         using var connection = Database.OpenConnection();

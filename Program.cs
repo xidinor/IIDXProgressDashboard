@@ -51,7 +51,7 @@ namespace IIDXProgressDashboard
                 try
                 {
                     if (args.Length != 3 || args[0] != "--prepare-beta")
-                        throw new ArgumentException("Usage: --prepare-beta <新形式マスター・4表DB> <旧履歴DB> | --reimport-legacy | --import-pred <CPI:Next data.js>");
+                        throw new ArgumentException("Usage: --prepare-beta <新形式マスターDB> <旧履歴DB> | --reimport-legacy | --import-pred <CPI:Next data.js>");
                     var result = Dashboard.BetaPreparation.PrepareAsync(AppContext.BaseDirectory, args[1], args[2]).GetAwaiter().GetResult();
                     File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "beta-preparation-result.txt"),
                         $"{result.Status}: read={result.Read}, imported={result.Imported}, duplicate={result.Duplicates}, unresolved={result.Unresolved}, invalid={result.Invalid}, conflict={result.Conflicts}\n");

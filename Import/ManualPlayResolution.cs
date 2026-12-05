@@ -205,7 +205,7 @@ public sealed class ManualPlayResolution(DatabaseInitializer database, string ba
     private static Decoded Decode(PendingImport row)
     {
         if (row.Entity != "PLAY_HISTORY" || row.Source is not (LegacyInfinitasLogImporter.SourceSystem or RefluxSessionTsvImporter.SourceSystem))
-            throw new InvalidDataException("この記録は履歴の譜面選択では解決できません。難易度表の元行は「難易度表の関連付けを確認」から確認してください。取得障害・Session全体の保留は別の対応が必要です。");
+            throw new InvalidDataException("この記録は履歴の譜面選択では解決できません。取得障害・Session全体の保留は別の対応が必要です。");
         if (row.Key is null || row.Raw is null) throw new InvalidDataException("元行の識別情報がありません。");
         using var doc = JsonDocument.Parse(row.Raw);
         var root = doc.RootElement;

@@ -57,7 +57,7 @@ var relink = new ChartRevisionRelink(database, backups);
 var relinkPlan = relink.Prepare(ChartRevisionRelink.Confirmed20261206);
 var relinked = relinkPlan.Items.Count == 0 ? null : relink.Apply(relinkPlan);
 
-// 3. 欠落候補に履歴・alias・難易度表の参照が残っていないことを確認してから、確認付きで無効化する。
+// 3. 欠落候補に履歴・alias・Predの参照が残っていないことを確認してから、確認付きで無効化する。
 var plan = await master.PrepareIidxDataTableAsync(_ => Task.FromResult(snapshot));
 var referenced = new List<object>();
 using (var connection = database.OpenConnection())
@@ -68,13 +68,13 @@ using (var connection = database.OpenConnection())
         command.CommandText = """
             SELECT (SELECT COUNT(*) FROM play_history h JOIN charts c USING(chart_id) WHERE c.tag=$tag),
                    (SELECT COUNT(*) FROM song_aliases WHERE tag=$tag),
-                   (SELECT COUNT(*) FROM difficulty_table_entries e JOIN charts c USING(chart_id) WHERE c.tag=$tag);
+                   (SELECT COUNT(*) FROM pred_entries e JOIN charts c USING(chart_id) WHERE c.tag=$tag);
             """;
         command.Parameters.AddWithValue("$tag", tag);
         using var reader = command.ExecuteReader();
         reader.Read();
         if (reader.GetInt64(0) + reader.GetInt64(1) + reader.GetInt64(2) > 0)
-            referenced.Add(new { tag, plays = reader.GetInt64(0), aliases = reader.GetInt64(1), tableEntries = reader.GetInt64(2) });
+            referenced.Add(new { tag, plays = reader.GetInt64(0), aliases = reader.GetInt64(1), predEntries = reader.GetInt64(2) });
     }
 }
 MasterUpdateResult? second = null;
