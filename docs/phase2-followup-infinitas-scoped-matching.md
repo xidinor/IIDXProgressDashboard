@@ -47,6 +47,7 @@ INFINITASの入力元（`ChartResolver.InfinitasSourceNames`＝`LEGACY_INFINITAS
 - 合成テスト：[ChartResolverTests](../tests/IIDXProgressDashboard.Tests/Matching/ChartResolverTests.cs)の`InfinitasSourcesPreferTheSingleActiveInfinitasTagAmongSameTitles`（改定旧tag、AC/INF別tag、level矛盾、INF収録の二重tag、収録未取得、INF削除曲、非INF入力）、`InfinitasSourcesUseLooseTitleKeyOnlyWhenTheExactKeyMisses`、`SameTitleDifferentInfinitasSongsNeedExactLevelAndNotes`。
 - 最初の規則（3e6fd7a）は利用者環境で`dotnet test`全565件成功。実データの保留130行の再照合で、`AMBIGUOUS_SONG`の5.1.1.・Beyond The EarthはINF収録tagに確定し、SHOOTING STARは曖昧のままだった。
 - 緩いキーとlevel/Notes一致の追加規則（edae0fa）：利用者環境で`dotnet test`全567件成功。保留130行の再照合で107行が解決（最初の規則のみでは44行）。SHOOTING STARはlevel/Notesから`shotstar`（10th style）に確定した。
+- 実DBへの反映（2026-12-06、利用者環境）：移行後DBを配置先DBに置き換え、`--reimport-legacy`を実行。`PARTIAL: read=5020, imported=104, duplicate=4893, unresolved=23, invalid=0, conflict=0`。重複がほぼ全件で、INIの移行元GUIDとDBの組が正しいことを確認した。旧履歴の解決104行・未解決23行は、複製での再照合結果と一致した。
 - 残る23行：`BLOSSOM`（`BLO§OM`、文字置換。CPI:Net別名で対応予定）、旧履歴に保存されたtag自体の誤り（CODE:0→`code_2`、DENIM・GUILTY・VANESSA・GRADIUSIC CYBER・Make A Differenceの`CHART_NOT_FOUND`）、記録時Notesが現行譜面と合わない行（jelly kiss DPH、.59 SPA、MAX 300 SPN、THE SHINING POLARIS SPH、PARANOIA survivor MAX SPH）。いずれも手動確定の対象とする。
 
 ## 残課題
