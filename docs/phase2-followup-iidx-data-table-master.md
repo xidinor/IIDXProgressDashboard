@@ -62,14 +62,42 @@ dotnet run --project tests/IidxMasterAudit -- --db <iidx-progress.db> --input <t
 - 欠落候補は97曲（99譜面）。内訳は†LEGGENDARIA単独エントリー、CS 5th style等の別tag（末尾`5`など）のほか、`almagest`・`pinkrose`・`route80s`・`doitdoit`・`vanessa0`・`photon`など、同名の別tagがある曲。IDTの生成処理（textage_fetcher.py）は、正規化曲名が衝突したとき優先度の低いtagを登録しないことがあるため、これらは配信に含まれない。**確認付き無効化（`confirmMissing`）は、各tagの履歴・alias・難易度表の参照数を監査で確認してから判断する。**参照数は監査ツールの`missingSongsWithReferences`に出す。
 - 2回目の監査（level保持・参照数追加後）：`levelsPreservedFromDatabase`=2,503。欠落候補のうち履歴を持つのは5曲（`concertd` 2件、`doitdoit` 4件、`lights` 1件、`loveterc` 14件、`route80s` 1件）で、alias・難易度表の参照はない。利用者がRemyWikiで確認した結果、これらは過去の譜面変更（DPのみ／SPのみの難易度変更、譜面差し替え、その組合せ）による旧譜面のtagだった。IDTにはそれぞれ同名の現行tag（`concert`、`doit_emp`、`lightscs`、`loveter`、`r80s_emp`。いずれもAC/INF収録）がある。
 - ChartResolverは非アクティブ譜面も過去履歴の候補に含めるため、旧tagを無効化しても既存履歴と照合結果は変わらない。旧譜面の正当な履歴か誤照合かは、監査ツールの`missingSongPlayChecks`（記録時level/Notesと旧tag・現行tagの比較）で判定する。
+- 3回目の監査：5曲・22件はすべて`INDISTINGUISHABLE`（記録時level/Notesが旧tag・現行tagの両方と一致）。利用者がRemyWikiで改定時期を確認した結果、改定はIIDX11 RED〜19 Lincle（2004〜2011年頃）で、22件のプレイ日時（2025-09〜2026-07、INFINITAS）より前だった。INFINITASでは改定後の譜面しか遊べないため、**22件は現行tagの履歴**と判断した（2026-12-06、利用者承認）。旧Textage DBで同名複数tagの手動選択時に旧tagが選ばれた経緯と考えられる。
+- 欠落候補97曲の扱い（2026-12-06、利用者判断）：末尾`5`のtagは過去CSの5KEY譜面（5keyオプションで遊べた譜面）で不要。残りは†LEGGENDARIA単独エントリーと、現行バージョンで遊べない曲（初期の当時AC 5KEY相当、版権で収録不可など）。すべて無効化してよい。
 - `LEVEL_SCALE_UNVERIFIED`は2,503譜面。上記の`PreserveExistingLevel`により、既存の検証済みlevelは反映後も残る（`levelsPreservedFromDatabase`）。
+
+## 譜面改定前tagの履歴付替え
+
+[ChartRevisionRelink](../Import/ChartRevisionRelink.cs)は、登録済み履歴の限定的な訂正である。汎用の訂正機能ではなく、利用者が改定時期を確認した5曲の規則（`Confirmed20261206`）だけを持つ。
+
+| 旧tag | 現行tag | 改定 |
+| --- | --- | --- |
+| `concertd` | `concert` | IIDX14 GOLD：SPA 11→12、DPH 11→10 |
+| `doitdoit` | `doit_emp` | IIDX16 EMPRESS：SPN 7→8、DPA 11→12 |
+| `lights` | `lightscs` | IIDX12 HAPPY SKY：DPH 8→9／IIDX13 DistorteD：DPN 6→7 |
+| `loveterc` | `loveter` | IIDX11 RED：DPH 8→8+／IIDX12 HAPPY SKY：SPH 8→9、DPN 5→6、DPH 8+→10、DPA →12 |
+| `route80s` | `r80s_emp` | IIDX16 EMPRESS：SPN 5→6、SPH 7→8、SPA →9、DPH 7+→10、DPA →11／IIDX17 SIRIUS：DPN 6→7／IIDX19 Lincle：DPH 10→11、DPA 11→12 |
+
+- 対象：旧tagの譜面に付いた、`LEGACY_INFINITAS_LOG`・`REFLUX_SESSION_TSV`由来で2015-01-01（UTC）以降のプレイ。それ以外の行は旧tagに残す。
+- 記録時のlevel/Notesが付替え先の譜面と矛盾する行、付替え先の譜面・tagが無い場合は、全体を拒否する。
+- 書込予約ロック中にバックアップを取り、確認・`chart_id`更新・監査記録（`import_runs`の`HISTORY_CORRECTION`／`CHART_REVISION_RELINK_V1`。変更前後のchart_idを含む）を1つのtransactionで確定する。付替え案の作成後に履歴が変わっていたら反映しない。
+- 元行キー・raw_data・スコア等は変更しない。
+
+移行は[IidxMasterMigrate](../tests/IidxMasterMigrate/Program.cs)で、既存DBの**新しい複製**に対して行う。原本は読取専用で開くだけである。
+
+```powershell
+dotnet run --project tests/IidxMasterMigrate -- --db <既存DB> --out <新しいDBのパス> --fetch
+```
+
+手順は、複製 → v3移行 → IDTマスター反映（無効化なし） → 5曲の付替え → 欠落候補の参照確認 → 参照が無ければ確認付き無効化。参照が残る場合は無効化せず、終了コード2で止まる。
 
 ## 検証
 
 - 合成fixture：[IidxDataTableMasterTests](../tests/IIDXProgressDashboard.Tests/Master/IidxDataTableMasterTests.cs)（解析、収録フラグ、旧段階level、除外tag、不正入力の全体拒否、Textageからの切替でのchart_id・履歴保持、所有範囲の引き継ぎと確認付き無効化、フラグ保持、元バイト列の変更耐性、2巡取得、ローカル原本の非変更）。[DatabaseTests](../tests/IIDXProgressDashboard.Tests/DatabaseTests.cs)はv3の版数と、移行後の既存曲のフラグがNULLであることに更新した。
 - 実データ：2026-12-04配信のIDT（2,715曲）とCPI:Next data.js（4,172譜面）を別途スクリプトで突合した。url付き4,088行のtagはすべてIDTに存在し、levelも一致した。url空欄の84行も、同名の他譜面から一意にtagが決まった。
 - 初回コミット（9b09c85・cf32aed）：利用者のWindows環境で`dotnet test`全558件成功、監査ツールの実行も確認済み。
-- level保持（`PreserveExistingLevel`）と監査の参照数追加は、.NET SDKのない環境で作成したため、ビルド・テストは未実行。
+- level保持（`PreserveExistingLevel`）と監査の参照数追加（6f215d5）：利用者環境で監査ツールの実行を確認済み。
+- 履歴付替え（`ChartRevisionRelink`、[テスト](../tests/IIDXProgressDashboard.Tests/Import/ChartRevisionRelinkTests.cs)）と移行ツールは、.NET SDKのない環境で作成したため、ビルド・テストは未実行。
 
 ## 残課題
 
