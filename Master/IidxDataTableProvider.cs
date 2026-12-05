@@ -47,11 +47,11 @@ public sealed class IidxDataTableProvider
             // Providerインスタンスを再利用することで、連続操作による再取得を抑制する。
             if (cached is not null && DateTimeOffset.UtcNow - cached.AcquiredAt < TimeSpan.FromMinutes(5)) return cached;
             var content = new Dictionary<string, byte[]>(StringComparer.Ordinal);
-            foreach (var name in Names) content.Add(name, await ReadAsync(client, name, token).ConfigureAwait(false));
+            foreach (var name in Names) content.Add(name, await ReadAsync(client, new Uri(BaseUri, name), token).ConfigureAwait(false));
             // 配信元に一式のrevision保証がないため、全3ファイルを再取得し同じバイト列か検証する。
             foreach (var name in Names)
             {
-                var repeated = await ReadAsync(client, name, token).ConfigureAwait(false);
+                var repeated = await ReadAsync(client, new Uri(BaseUri, name), token).ConfigureAwait(false);
                 if (!content[name].AsSpan().SequenceEqual(repeated))
                     throw new InvalidDataException("取得中に配信データが変化しました。反映しません。");
             }
@@ -106,11 +106,12 @@ public sealed class IidxDataTableProvider
     private static string RequiredString(JsonElement element) => element.ValueKind == JsonValueKind.String &&
         !string.IsNullOrWhiteSpace(element.GetString()) ? element.GetString()! : throw new InvalidDataException("空でない文字列が必要です。");
 
-    private static async Task<byte[]> ReadAsync(HttpClient client, string name, CancellationToken token)
+    // IIDX関連データの各ファイル取得で共有する。429/5xxは1回だけ待って再試行し、それ以外は失敗とする。
+    internal static async Task<byte[]> ReadAsync(HttpClient client, Uri uri, CancellationToken token)
     {
         for (var attempt = 0; ; attempt++)
         {
-            using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(BaseUri, name));
+            using var request = new HttpRequestMessage(HttpMethod.Get, uri);
             request.Headers.CacheControl = new() { NoCache = true };
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
             timeout.CancelAfter(TimeSpan.FromSeconds(30));

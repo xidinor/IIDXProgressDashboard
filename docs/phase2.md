@@ -20,6 +20,8 @@ flowchart LR
 
 [TitleNormalizer](../Matching/TitleNormalizer.cs)、[SongAliasRepository](../Database/SongAliasRepository.cs)、[ChartResolver](../Matching/ChartResolver.cs)を全Importerで共用する。`songs.tag`を曲、`charts.chart_id`を譜面の内部識別子とし、外部表記は`(tag, play_style, difficulty)`で照合する。同名曲・alias衝突・不正difficulty・level/Notes矛盾を推測で確定しない。非アクティブ譜面も過去履歴の候補に含める。
 
+2026-12-05から、マスター本体の入力元をIIDX関連データへ切り替える[追補](phase2-followup-iidx-data-table-master.md)を進めている。`IidxDataTableMasterProvider`が曲単位の収録フラグ付き候補を作り、反映は同じ`MasterUpdateService`で行う。
+
 外部IDは`IIDX_DATA_TABLE`を補助証拠として[外部ID Provider](../Master/IidxDataTableProvider.cs)から取得する。現行のtag・曲名・alias経路が主で、異なる曲を指す矛盾や外部側だけの一致は未解決へ送る。元入力に直接あるIDと曲名由来の候補を区別する。外部IDの変化で登録済み履歴を自動付替えしない。カタログ外の確定済み17タグと`firstemo`は完全一致で除外し、入力と診断を保持する。
 
 ## 検証と残課題

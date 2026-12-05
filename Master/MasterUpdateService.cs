@@ -11,7 +11,8 @@ namespace IIDXProgressDashboard.Master;
 public sealed class MasterUpdateService
 {
     private const string SourceType = "MASTER";
-    private const string SourceName = "TEXTAGE_ACTBL_CATALOG_V1";
+    private const string TextageSourceName = "TEXTAGE_ACTBL_CATALOG_V1";
+    private const string IidxDataTableSourceName = IidxDataTableMasterSnapshot.ScopeName;
     private readonly DatabaseInitializer database;
     private readonly string backupDirectory;
     // マスター・外部タイトル・aliasで同じ規則と版を使用する。
@@ -34,9 +35,39 @@ public sealed class MasterUpdateService
         catch (Exception error)
         {
             // 取得・解析段階の失敗も残す。ただし未知DBやバックアップ失敗ではDBに触れられない。
-            await Task.Run(() => RecordPreparationFailure(error)).ConfigureAwait(false);
+            await Task.Run(() => RecordPreparationFailure(error, TextageSourceName)).ConfigureAwait(false);
             throw;
         }
+    }
+
+    /// <summary>IIDX関連データを入力元とする変更案を作る。反映は<see cref="ApplyAsync"/>で共通。</summary>
+    public async Task<MasterUpdatePlan> PrepareIidxDataTableAsync(Func<CancellationToken, Task<IidxDataTableMasterSnapshot>> acquire,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(acquire);
+        try
+        {
+            var snapshot = await acquire(cancellationToken).ConfigureAwait(false);
+            return await Task.Run(() => Prepare(snapshot, cancellationToken)).ConfigureAwait(false);
+        }
+        catch (Exception error)
+        {
+            await Task.Run(() => RecordPreparationFailure(error, IidxDataTableSourceName)).ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    private MasterUpdatePlan Prepare(IidxDataTableMasterSnapshot snapshot, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        ArgumentNullException.ThrowIfNull(snapshot);
+        // 内部保持した元バイト列を再解析し、候補と一致する場合だけ採用する。
+        var validated = new IidxDataTableMasterProvider().Parse(snapshot.Content, snapshot.AcquiredAt, token);
+        if (!validated.Songs.SequenceEqual(snapshot.Songs) || !validated.Charts.SequenceEqual(snapshot.Charts))
+            throw new InvalidDataException("候補と元入力の解析結果が一致しません。");
+        var fingerprint = Hash(JsonSerializer.Serialize(validated.Files.OrderBy(f => f.Name, StringComparer.Ordinal)
+            .Select(f => new { f.Name, f.Sha256, f.ByteLength })));
+        return PrepareCore(validated.Songs.ToArray(), validated.Charts.ToArray(), validated.Scope, validated.ParserVersion, fingerprint, token);
     }
 
     private MasterUpdatePlan Prepare(MasterSnapshot snapshot, CancellationToken token)
@@ -48,8 +79,16 @@ public sealed class MasterUpdateService
         var validated = new TextageMasterParser().Parse(snapshot.Sources, token);
         if (!validated.Songs.SequenceEqual(snapshot.Songs) || !validated.Charts.SequenceEqual(snapshot.Charts))
             throw new InvalidDataException("候補と元入力の解析結果が一致しません。");
-        var songs = validated.Songs.ToArray();
-        var charts = validated.Charts.ToArray();
+        var fingerprint = Hash(JsonSerializer.Serialize(validated.Sources.Files.OrderBy(p => p.Key, StringComparer.Ordinal)
+            .Select(p => new { p.Key, p.Value.Sha256, p.Value.ByteLength, p.Value.Encoding })));
+        return PrepareCore(validated.Songs.ToArray(), validated.Charts.ToArray(), validated.Scope, validated.ParserVersion, fingerprint, token);
+    }
+
+    private MasterUpdatePlan PrepareCore(MasterSong[] songs, MasterChart[] charts, string scope, string parserVersion,
+        string fingerprint, CancellationToken token)
+    {
+        if (songs.Select(s => s.Tag).Distinct(StringComparer.Ordinal).Count() != songs.Length || charts.Select(Key).Distinct().Count() != charts.Length)
+            throw new InvalidDataException("曲または譜面のキーが重複しています。");
         var titles = songs.Select(song => TitleNormalizer.Normalize(song.Title)).ToArray();
         if (titles.Any(string.IsNullOrWhiteSpace)) throw new InvalidDataException("正規化曲名が空です。");
         using var connection = OpenValidated();
@@ -70,13 +109,18 @@ public sealed class MasterUpdateService
         // 範囲外の有効譜面が残る曲は無効にしない。参照は物理削除しない。
         var missingSongs = ownedSongs.Where(tag => !presentSongs.Contains(tag) && existingSongs.GetValueOrDefault(tag)
             && !existingCharts.Any(c => c.Key.Tag == tag && c.Value && !missingChartSet.Contains(c.Key))).ToArray();
-        var fingerprint = Hash(JsonSerializer.Serialize(validated.Sources.Files.OrderBy(p => p.Key, StringComparer.Ordinal)
-            .Select(p => new { p.Key, p.Value.Sha256, p.Value.ByteLength, p.Value.Encoding })));
-        var state = new MasterUpdateState(1, validated.Scope, validated.ParserVersion, TitleNormalizer.Version,
+        // 監査用：入力元を切り替えたときの差分。曲名変化と、入力に無く無効化もされない有効曲を示す。
+        var existingTitles = ReadTitles(connection, transaction);
+        var titleChanges = songs.Where(s => existingTitles.TryGetValue(s.Tag, out var old) && !string.Equals(old, s.Title, StringComparison.Ordinal))
+            .Select(s => new MasterTitleChange(s.Tag, existingTitles[s.Tag], s.Title)).ToArray();
+        var missingSongSet = missingSongs.ToHashSet(StringComparer.Ordinal);
+        var uncovered = existingSongs.Where(p => p.Value && !presentSongs.Contains(p.Key) && !missingSongSet.Contains(p.Key))
+            .Select(p => p.Key).Order(StringComparer.Ordinal).ToArray();
+        var state = new MasterUpdateState(1, scope, parserVersion, TitleNormalizer.Version,
             fingerprint, ownedSongs, ownedCharts);
         token.ThrowIfCancellationRequested();
         return new MasterUpdatePlan(database.DatabasePath, Revision(connection, transaction), songs, charts,
-            titles, missingSongs, missingCharts, state);
+            titles, missingSongs, missingCharts, state, titleChanges, uncovered);
     }
 
     /// <param name="confirmMissing">提示された欠落差分が意図した変更と確認できた場合だけtrueを指定する。</param>
@@ -97,7 +141,7 @@ public sealed class MasterUpdateService
         using (var preparation = connection.BeginTransaction(deferred: false))
         {
             backup = DatabaseBackup.Create(database, backupDirectory);
-            runId = StartRun(connection, preparation, plan.State, plan.Songs.Count + plan.Charts.Count);
+            runId = StartRun(connection, preparation, plan.State.Scope, plan.State, plan.Songs.Count + plan.Charts.Count);
             preparation.Commit();
         }
         try
@@ -111,14 +155,17 @@ public sealed class MasterUpdateService
             {
                 token.ThrowIfCancellationRequested();
                 var song = plan.Songs[i];
+                // 収録フラグを持たない入力元（Textage直接解析）は既存値を消さない。
                 Execute(connection, transaction, """
-                    INSERT INTO songs(tag,title,normalized_title,artist,genre,version_name,sort_index,is_active,created_at,updated_at)
-                    VALUES ($tag,$title,$normalized,$artist,$genre,$version,$sort,1,$now,$now)
+                    INSERT INTO songs(tag,title,normalized_title,artist,genre,version_name,sort_index,in_ac,in_inf,is_active,created_at,updated_at)
+                    VALUES ($tag,$title,$normalized,$artist,$genre,$version,$sort,$inAc,$inInf,1,$now,$now)
                     ON CONFLICT(tag) DO UPDATE SET title=excluded.title,normalized_title=excluded.normalized_title,
                         artist=excluded.artist,genre=excluded.genre,version_name=excluded.version_name,
-                        sort_index=excluded.sort_index,is_active=1,updated_at=excluded.updated_at;
+                        sort_index=excluded.sort_index,in_ac=COALESCE(excluded.in_ac,songs.in_ac),
+                        in_inf=COALESCE(excluded.in_inf,songs.in_inf),is_active=1,updated_at=excluded.updated_at;
                     """, ("$tag", song.Tag), ("$title", song.Title), ("$normalized", plan.NormalizedTitles[i]),
-                    ("$artist", song.Artist), ("$genre", song.Genre), ("$version", song.VersionName), ("$sort", song.SortIndex), ("$now", now));
+                    ("$artist", song.Artist), ("$genre", song.Genre), ("$version", song.VersionName), ("$sort", song.SortIndex),
+                    ("$inAc", Flag(song.InAc)), ("$inInf", Flag(song.InInf)), ("$now", now));
                 progress?.Report(i + 1);
             }
             var processed = plan.Songs.Count;
@@ -128,10 +175,11 @@ public sealed class MasterUpdateService
                 Execute(connection, transaction, """
                     INSERT INTO charts(tag,play_style,difficulty,level,total_notes,is_active,created_at,updated_at)
                     VALUES ($tag,$style,$difficulty,$level,$notes,1,$now,$now)
-                    ON CONFLICT(tag,play_style,difficulty) DO UPDATE SET level=excluded.level,
+                    ON CONFLICT(tag,play_style,difficulty) DO UPDATE SET
+                        level=CASE WHEN $preserve=1 THEN COALESCE(excluded.level,charts.level) ELSE excluded.level END,
                         total_notes=excluded.total_notes,is_active=1,updated_at=excluded.updated_at;
                     """, ("$tag", chart.Tag), ("$style", chart.PlayStyle), ("$difficulty", chart.Difficulty),
-                    ("$level", chart.Level), ("$notes", chart.TotalNotes), ("$now", now));
+                    ("$level", chart.Level), ("$notes", chart.TotalNotes), ("$preserve", chart.PreserveExistingLevel ? 1L : 0L), ("$now", now));
                 progress?.Report(++processed);
             }
             if (confirmMissing)
@@ -169,14 +217,14 @@ public sealed class MasterUpdateService
         }
     }
 
-    private void RecordPreparationFailure(Exception error)
+    private void RecordPreparationFailure(Exception error, string sourceName)
     {
         try
         {
             using var connection = OpenValidated();
             using var transaction = connection.BeginTransaction(deferred: false);
             DatabaseBackup.Create(database, backupDirectory);
-            var id = StartRun(connection, transaction, null, 0);
+            var id = StartRun(connection, transaction, sourceName, null, 0);
             Execute(connection, transaction, "UPDATE import_runs SET status='FAILED',completed_at=$now,message=$message WHERE import_run_id=$id;",
                 ("$now", DateTimeOffset.UtcNow.ToString("O")), ("$message", FailureMessage(error)), ("$id", id));
             transaction.Commit();
@@ -203,16 +251,29 @@ public sealed class MasterUpdateService
 
     private static MasterUpdateState? ReadState(SqliteConnection connection, SqliteTransaction transaction)
     {
-        var json = Scalar(connection, transaction, "SELECT options_json FROM import_runs WHERE source_type=$type AND source_name=$name AND status='SUCCESS' ORDER BY import_run_id DESC LIMIT 1;",
-            ("$type", SourceType), ("$name", SourceName));
-        if (json is null) return null;
-        var state = json is string value ? JsonSerializer.Deserialize<MasterUpdateState>(value) : null;
-        if (state is null || state.FormatVersion != 1 || state.Scope != SourceName || state.OwnedSongs is null || state.OwnedCharts is null)
+        // 入力元をまたいで最新の成功runを所有範囲の根拠にする。
+        string? sourceName = null;
+        string? json = null;
+        using (var command = Command(connection, transaction, """
+            SELECT source_name,options_json FROM import_runs
+            WHERE source_type=$type AND source_name IN ($textage,$idt) AND status='SUCCESS'
+            ORDER BY import_run_id DESC LIMIT 1;
+            """, ("$type", SourceType), ("$textage", TextageSourceName), ("$idt", IidxDataTableSourceName)))
+        using (var reader = command.ExecuteReader())
+        {
+            if (!reader.Read()) return null;
+            sourceName = reader.GetString(0);
+            json = reader.IsDBNull(1) ? null : reader.GetString(1);
+        }
+        var state = json is null ? null : JsonSerializer.Deserialize<MasterUpdateState>(json);
+        if (state is null || state.FormatVersion != 1 || state.Scope != sourceName || state.OwnedSongs is null || state.OwnedCharts is null)
             throw new InvalidDataException("前回マスター更新の所有範囲を解釈できません。");
-        // v2は文法解析をAcornimaへ変更したが、所有範囲・譜面キー・例外tagの意味はv1と同じ。
-        // 既知のv1状態だけは引き継ぎ、今回入力をv2で全文再検証してから新しい状態を保存する。
-        if (state.ParserVersion != "1" && state.ParserVersion != MasterSnapshot.CurrentParserVersion)
-            throw new InvalidDataException("前回とParser規則版が異なるため、所有範囲を引き継げません。");
+        // Textage v2は文法解析をAcornimaへ変更したが、所有範囲・譜面キー・例外tagの意味はv1と同じ。
+        // 既知の版だけを引き継ぎ、今回入力を全文再検証してから新しい状態を保存する。
+        var known = state.Scope == TextageSourceName
+            ? state.ParserVersion is "1" or MasterSnapshot.CurrentParserVersion
+            : state.ParserVersion == IidxDataTableMasterSnapshot.CurrentParserVersion;
+        if (!known) throw new InvalidDataException("前回とParser規則版が異なるため、所有範囲を引き継げません。");
         return state;
     }
 
@@ -234,12 +295,23 @@ public sealed class MasterUpdateService
         return result;
     }
 
+    private static Dictionary<string, string> ReadTitles(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        using var command = Command(connection, transaction, "SELECT tag,title FROM songs;");
+        using var reader = command.ExecuteReader();
+        var result = new Dictionary<string, string>(StringComparer.Ordinal);
+        while (reader.Read()) result.Add(reader.GetString(0), reader.GetString(1));
+        return result;
+    }
+
+    private static object? Flag(bool? value) => value is null ? null : value.Value ? 1L : 0L;
+
     private static string Revision(SqliteConnection connection, SqliteTransaction transaction)
     {
         // 確認後の別更新を検出する。自分のRUNNING・FAILEDログは確認を無効にしない。
         var rows = new List<object[]>();
         foreach (var sql in new[] { "SELECT * FROM songs ORDER BY tag;", "SELECT * FROM charts ORDER BY chart_id;",
-            "SELECT import_run_id,options_json FROM import_runs WHERE source_type='MASTER' AND source_name='TEXTAGE_ACTBL_CATALOG_V1' AND status='SUCCESS' ORDER BY import_run_id;" })
+            $"SELECT import_run_id,options_json FROM import_runs WHERE source_type='MASTER' AND source_name IN ('{TextageSourceName}','{IidxDataTableSourceName}') AND status='SUCCESS' ORDER BY import_run_id;" })
         {
             using var command = Command(connection, transaction, sql);
             using var reader = command.ExecuteReader();
@@ -248,11 +320,11 @@ public sealed class MasterUpdateService
         return Hash(JsonSerializer.Serialize(rows));
     }
 
-    private static long StartRun(SqliteConnection connection, SqliteTransaction transaction, MasterUpdateState? state, int count) =>
+    private static long StartRun(SqliteConnection connection, SqliteTransaction transaction, string sourceName, MasterUpdateState? state, int count) =>
         Convert.ToInt64(Scalar(connection, transaction, """
             INSERT INTO import_runs(source_type,source_name,source_fingerprint,options_json,status,records_read,started_at)
             VALUES ($type,$name,$fingerprint,$options,'RUNNING',$count,$now) RETURNING import_run_id;
-            """, ("$type", SourceType), ("$name", SourceName), ("$fingerprint", state?.Fingerprint),
+            """, ("$type", SourceType), ("$name", sourceName), ("$fingerprint", state?.Fingerprint),
             ("$options", state is null ? null : JsonSerializer.Serialize(state)), ("$count", count), ("$now", DateTimeOffset.UtcNow.ToString("O"))));
 
     private static void FinishFailure(SqliteConnection connection, long id, Exception error) =>
