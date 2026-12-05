@@ -61,6 +61,16 @@ public sealed class BetaDisplayTests
             await Assert.ThrowsAsync<IOException>(() => BetaPreparation.PrepareAsync(target, seed, legacy));
             Assert.Equal(settings.SourceId, BetaSettings.Read(target).SourceId);
 
+            // 再取込は同じGUIDで、登録済みは重複、保留行は照合できるようになれば登録する。
+            var unchanged = await BetaLegacyReimport.ReimportAsync(target);
+            Assert.Equal((0, 3, 1), (unchanged.Imported, unchanged.Duplicates, unchanged.Unresolved));
+            Execute(settings.DatabasePath, "INSERT INTO songs(tag,title,normalized_title) VALUES ('missing','Missing','MISSING'); INSERT INTO charts(chart_id,tag,play_style,difficulty,level,total_notes) VALUES (4,'missing','SP','A',11,1000);");
+            var resolved = await BetaLegacyReimport.ReimportAsync(target);
+            Assert.Equal((1, 3, 0), (resolved.Imported, resolved.Duplicates, resolved.Unresolved));
+            Assert.Equal(settings.SourceId, BetaSettings.Read(target).SourceId);
+            Assert.Equal(before, File.ReadAllBytes(legacy));
+            Assert.Equal(0, new DashboardRepository(settings.DatabasePath).Read().Pending);
+
             // Beta2は既存Importer内部を再検証せず、旧履歴→Reflux→一覧/グラフ共通モデルを確認。
             var tsv = Path.Combine(directory, "Session.tsv");
             const string header = "title\tdifficulty\tlamp\texscore\tmisscount\tstyle\tgauge\tdate\n";

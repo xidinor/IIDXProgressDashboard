@@ -254,6 +254,105 @@ public sealed class ChartResolverTests : IDisposable
         command.ExecuteNonQuery();
     }
 
+    [Fact]
+    public void InfinitasSourcesPreferTheSingleActiveInfinitasTagAmongSameTitles()
+    {
+        // 譜面改定の旧tag（無効・収録未取得）と現行tag、AC版とINF旧譜面の別tag、両方INF収録の二重tag、INF削除曲。
+        Execute("""
+            INSERT INTO songs(tag,title,normalized_title,is_active,in_ac,in_inf) VALUES
+            ('doitdoit','Do it!! Do it!!','DO IT!! DO IT!!',0,NULL,NULL),('doit_emp','Do it!! Do it!!','DO IT!! DO IT!!',1,1,1),
+            ('deeproar','DEEP ROAR','DEEP ROAR',1,0,1),('dproar30','DEEP ROAR','DEEP ROAR',1,1,0),
+            ('_uen','uen','UEN',1,1,1),('uen','uen','UEN',1,1,1),
+            ('gone','Gone Song','GONE SONG',1,1,0),
+            ('nullold','Null Song','NULL SONG',1,NULL,NULL),('nullnew','Null Song','NULL SONG',1,NULL,NULL);
+            INSERT INTO charts(tag,play_style,difficulty,level,total_notes,is_active) VALUES
+            ('doitdoit','SP','H',10,816,0),('doit_emp','SP','H',10,816,1),
+            ('deeproar','SP','A',9,976,1),('dproar30','SP','A',11,1387,1),
+            ('_uen','SP','A',12,1547,1),('uen','SP','A',12,1547,1),
+            ('gone','SP','A',10,900,1),('nullold','SP','A',10,900,1),('nullnew','SP','A',10,900,1);
+            """);
+        long ChartId(string tag, string difficulty) => (long)Scalar($"SELECT chart_id FROM charts WHERE tag='{tag}' AND play_style='SP' AND difficulty='{difficulty}';")!;
+
+        foreach (var source in ChartResolver.InfinitasSourceNames)
+        {
+            Assert.Equal(ChartId("doit_emp", "H"), Resolver.Resolve(new("Do it!! Do it!!", "SPH", Level: 10, TotalNotes: 816, SourceName: source)).ChartId);
+            Assert.Equal(ChartId("deeproar", "A"), Resolver.Resolve(new("DEEP ROAR", "SPA", Level: 9, TotalNotes: 976, SourceName: source)).ChartId);
+            // 絞り込んだ曲でもlevel/Notesの矛盾は確定しない（AC改訂版の値ならINF旧譜面へ寄せない）。
+            AssertFailure(new("DEEP ROAR", "SPA", Level: 11, SourceName: source), "LEVEL_MISMATCH");
+            // INF収録が複数・収録未取得だけの場合は推測しない。
+            AssertFailure(new("uen", "SPA", SourceName: source), "AMBIGUOUS_SONG");
+            AssertFailure(new("Null Song", "SPA", SourceName: source), "AMBIGUOUS_SONG");
+            // 1曲だけに一致するINF削除曲は従来どおり照合できる（旧履歴のため）。
+            Assert.Equal(ChartId("gone", "A"), Resolver.Resolve(new("Gone Song", "SPA", SourceName: source)).ChartId);
+        }
+        // INFINITAS以外の入力・出典なしは、従来どおり同名複数tagを曖昧とする。
+        AssertFailure(new("Do it!! Do it!!", "SPH"), "AMBIGUOUS_SONG");
+        AssertFailure(new("DEEP ROAR", "SPA", SourceName: "reflux"), "AMBIGUOUS_SONG");
+    }
+
+    [Fact]
+    public void InfinitasSourcesUseLooseTitleKeyOnlyWhenTheExactKeyMisses()
+    {
+        // 記号・ダイアクリティカルマーク・空白の差。文字自体の置換（BLO§OM→BLOSSOM）は扱わない。
+        Execute("""
+            INSERT INTO songs(tag,title,normalized_title,in_ac,in_inf) VALUES
+            ('lvshine','LOVE♡SHINE','LOVE♡SHINE',1,1),('praludim','Präludium','PRÄLUDIUM',1,1),
+            ('anisakis','Anisakis-somatic mutation type "Forza"-','X',1,1),('blossom','BLO§OM','BLO§OM',1,1),
+            ('twin_a','A-B','A-B',1,1),('twin_b','A B','A B',1,1);
+            INSERT INTO charts(tag,play_style,difficulty,level,total_notes) VALUES
+            ('lvshine','SP','H',8,800),('praludim','SP','A',10,1000),('anisakis','SP','H',10,1089),
+            ('blossom','SP','H',8,700),('twin_a','SP','A',9,900),('twin_b','SP','A',9,900);
+            """);
+        long ChartId(string tag, string difficulty) => (long)Scalar($"SELECT chart_id FROM charts WHERE tag='{tag}' AND play_style='SP' AND difficulty='{difficulty}';")!;
+        const string reflux = "REFLUX_SESSION_TSV", legacy = "LEGACY_INFINITAS_LOG";
+
+        var shine = Resolver.Resolve(new("LOVE SHINE", "SPH", Level: 8, TotalNotes: 800, SourceName: reflux));
+        Assert.Equal(ChartId("lvshine", "H"), shine.ChartId);
+        Assert.Contains(shine.TitleEvidence, e => e.SourceName == ChartResolver.LooseTitleSource && e.Tag == "lvshine");
+        Assert.Equal(ChartId("praludim", "A"), Resolver.Resolve(new("Praludium", "SPA", SourceName: legacy)).ChartId);
+        // 旧履歴の指定tagが、空白の違いで曲名候補に含まれなかった行も確定できる。
+        Assert.Equal(ChartId("anisakis", "H"), Resolver.Resolve(new("Anisakis -somatic mutation type\"Forza\"-", "SPH",
+            Tag: "anisakis", SourceName: legacy)).ChartId);
+        // 緩いキーでもlevel/Notesの矛盾は確定しない。複数一致は曖昧。文字置換は対象外。
+        AssertFailure(new("LOVE SHINE", "SPH", Level: 9, SourceName: reflux), "LEVEL_MISMATCH");
+        AssertFailure(new("A/B", "SPA", SourceName: reflux), "AMBIGUOUS_SONG");
+        AssertFailure(new("BLOSSOM", "SPH", SourceName: reflux), "SONG_NOT_FOUND");
+        // INFINITAS以外の入力・出典なしでは使わない。
+        AssertFailure(new("LOVE SHINE", "SPH"), "SONG_NOT_FOUND");
+        AssertFailure(new("LOVE SHINE", "SPH", SourceName: "reflux"), "SONG_NOT_FOUND");
+    }
+
+    [Fact]
+    public void SameTitleDifferentInfinitasSongsNeedExactLevelAndNotes()
+    {
+        // SHOOTING STAR：10th style初出と33 Sparkle Shower初出の別曲。どちらもINF収録。
+        Execute("""
+            INSERT INTO songs(tag,title,normalized_title,in_ac,in_inf) VALUES
+            ('shotstar','SHOOTING STAR','SHOOTING STAR',1,1),('shoot_rg','SHOOTING STAR','SHOOTING STAR',1,1);
+            INSERT INTO charts(tag,play_style,difficulty,level,total_notes) VALUES
+            ('shotstar','SP','A',9,1146),('shoot_rg','SP','A',10,1228);
+            """);
+        const string reflux = "REFLUX_SESSION_TSV";
+        var old = (long)Scalar("SELECT chart_id FROM charts WHERE tag='shotstar';")!;
+        var newer = (long)Scalar("SELECT chart_id FROM charts WHERE tag='shoot_rg';")!;
+        Assert.Equal(old, Resolver.Resolve(new("SHOOTING STAR", "SPA", Level: 9, TotalNotes: 1146, SourceName: reflux)).ChartId);
+        Assert.Equal(newer, Resolver.Resolve(new("SHOOTING STAR", "SPA", Level: 10, TotalNotes: 1228, SourceName: reflux)).ChartId);
+        // levelだけ・Notesだけ・どちらにも合わない値では決めない。
+        AssertFailure(new("SHOOTING STAR", "SPA", Level: 9, SourceName: reflux), "AMBIGUOUS_SONG");
+        AssertFailure(new("SHOOTING STAR", "SPA", TotalNotes: 1146, SourceName: reflux), "AMBIGUOUS_SONG");
+        AssertFailure(new("SHOOTING STAR", "SPA", Level: 9, TotalNotes: 1228, SourceName: reflux), "AMBIGUOUS_SONG");
+        // INFINITAS以外は従来どおり。
+        AssertFailure(new("SHOOTING STAR", "SPA", Level: 9, TotalNotes: 1146), "AMBIGUOUS_SONG");
+    }
+
+    private object? Scalar(string sql)
+    {
+        using var connection = Database.OpenConnection();
+        using var query = connection.CreateCommand();
+        query.CommandText = sql;
+        return query.ExecuteScalar();
+    }
+
     private ChartResolution AssertFailure(ChartResolutionRequest request, string code)
     {
         var result = Resolver.Resolve(request);

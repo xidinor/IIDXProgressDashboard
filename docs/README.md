@@ -13,6 +13,8 @@
 
 各統合解説の「原記録」には、分かれていた実装説明、入力契約、実データ調査、合成・実入力の検証結果、JSON証跡を列挙した。これらは当時の状態を示す詳細記録として保持し、統合解説から参照する。整理前の[SPECS.md全文](archive/specs-v1-before-consolidation.md)と[AGENTS.md全文](archive/agents-before-consolidation.md)も保存した。原記録にある「未確定」「次の工程」と現状が食い違うときは日付と後続記録を確認する。
 
+2026-12-06の追補：[INFINITAS入力の同名tag解消](phase2-followup-infinitas-scoped-matching.md)。譜面改定の旧tagやAC/INF別tagで同名曲が並ぶ場合の照合規則を記す。
+
 2026-12-05の追補：[マスター入力元のIIDX関連データへの切替](phase2-followup-iidx-data-table-master.md)。スキーマv3（曲単位のAC/INFINITAS収録）、入力元をまたぐ所有範囲、切替時の監査と未実施の検証を記す。
 
 整理後の追補：[難易度表未解決行の手動関連付け](phase5-manual-difficulty-resolution.md)。Phase 5の表・受理世代・元行に限定した判断と、Phase 6の未解決画面からの接続、監査版2の互換性、今回の検証範囲を説明する。

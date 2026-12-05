@@ -44,7 +44,7 @@ RefluxのPFCは7。ランプ0の**履歴あり**はプレイ済みで、**履歴
 
 楽曲・譜面マスターの入力元は[IIDX関連データ](https://chinimuruhi.github.io/IIDX-Data-Table/)（Textage由来、曲単位の`in_ac`/`in_inf`付き）へ移行中で、従来のTextage直接解析も同じ反映処理を使う。入力を全件検査し、完全性と更新所有範囲を確認したうえで反映する。所有範囲は両入力元の最新成功runをまたいで引き継ぐ。`songs.in_ac`/`in_inf`は曲単位の収録で、NULLは未取得、0は未収録を表す。収録情報を持たない入力元は既存値を消さない。詳細は[入力元切替の追補](docs/phase2-followup-iidx-data-table-master.md)。songsはtag、chartsは`(tag, play_style, difficulty)`をキーにUPSERTし、既存`chart_id`と履歴参照を維持する。完全取得で対象範囲から消えた曲・譜面は`is_active=0`とし、再登場時は同じ識別子で再有効化する。不完全取得・取得障害・不正入力から一括非アクティブ化を推測しない。
 
-曲名は原表記と照合用正規化を分ける。共通のTitleNormalizer、aliasとChartResolverは曲名・tag・譜面条件・取得できたlevel/Notesを照合する。候補なし、複数候補、不正difficulty、level/Notes矛盾は理由と元行を`unresolved_imports`へ送る。非アクティブ譜面も過去履歴の候補にできる。外部楽曲IDは補助証拠とし、主経路と別曲を指す矛盾や外部側のみの一致は自動確定しない。確定済みのカタログ外18タグは完全一致で候補から除外し、診断を残す。詳細は[Phase 2](docs/phase2.md)。
+曲名は原表記と照合用正規化を分ける。共通のTitleNormalizer、aliasとChartResolverは曲名・tag・譜面条件・取得できたlevel/Notesを照合する。候補なし、複数候補、不正difficulty、level/Notes矛盾は理由と元行を`unresolved_imports`へ送る。ただしINFINITASの入力（旧履歴・Reflux）に限り、同名の複数tagのうち「INFINITAS収録・有効で、指定譜面が有効」な曲がちょうど1つなら、その曲に決める（[追補](docs/phase2-followup-infinitas-scoped-matching.md)）。非アクティブ譜面も過去履歴の候補にできる。外部楽曲IDは補助証拠とし、主経路と別曲を指す矛盾や外部側のみの一致は自動確定しない。確定済みのカタログ外18タグは完全一致で候補から除外し、診断を残す。詳細は[Phase 2](docs/phase2.md)。
 
 ## Importerの共通契約
 
