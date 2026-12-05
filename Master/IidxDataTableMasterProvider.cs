@@ -152,11 +152,13 @@ public sealed class IidxDataTableMasterProvider
                     var count = notes?[index][difficulty] ?? 0;
                     if (level == 0 && count == 0) continue;
                     // IDTはTextageの12段階flagを持たない。AC/INFのどちらにも無い曲は旧段階の値を
-                    // 12段階として保存しないよう、levelをNULLにして照合条件から外す。
+                    // 12段階として保存しないようlevelをNULLにする。ただし既存DBの検証済みlevel
+                    // （Textage直接解析時にflagで確認した値）は反映時に残す。
                     int? stored = level > 0 && (inAc || inInf) ? level : null;
-                    if (level > 0 && stored is null)
+                    var unverified = level > 0 && stored is null;
+                    if (unverified)
                         diagnostics.Add(new("LEVEL_SCALE_UNVERIFIED", "chart-info.json", tag, $"{style}{Difficulties[difficulty]} level={level}"));
-                    charts.Add(new(tag, style, Difficulties[difficulty], stored, count > 0 ? count : null));
+                    charts.Add(new(tag, style, Difficulties[difficulty], stored, count > 0 ? count : null, unverified));
                 }
             }
         }

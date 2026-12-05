@@ -33,7 +33,7 @@ flowchart LR
 | 曲キー | 引き続き`songs.tag`（Textage tag）。IDT IDは主キーにしない | 既存の`chart_id`・履歴・aliasをそのまま維持するため |
 | 収録フラグ | 曲単位の`in_ac`/`in_inf`。NULL=未取得、0=未収録 | IDTの値は曲単位。譜面単位の収録（LEGGENDARIAだけAC等）はCPI:Nextで扱う |
 | 収録を持たない入力元 | Textage直接解析の反映では既存フラグを消さない（`COALESCE`） | 入力元を戻しても、取得済みの情報を失わない |
-| level | AC/INFのどちらにも無い曲はNULL＋`LEVEL_SCALE_UNVERIFIED`診断 | IDTはTextageの12段階flagを持たず、CS専用曲の旧段階値を12段階として保存しないため |
+| level | AC/INFのどちらにも無い曲は候補をNULL＋`LEVEL_SCALE_UNVERIFIED`診断とし、反映時は既存の値を残す（`PreserveExistingLevel`）。新規の譜面はNULL | IDTはTextageの12段階flagを持たず、CS専用曲の旧段階値を12段階として保存しないため。Textage直接解析時にflagで確認した既存値（INFINITAS削除曲の旧履歴照合に使う）は消さない |
 | notes欠落 | 総ノーツ数NULL＋`NOTES_MISSING`診断 | 新曲などで未記載の場合がある。0や推測値で埋めない |
 | 所有範囲 | Textage版とIDT版の最新成功runをまたいで引き継ぐ | 同じtag・譜面キーの意味を共有する。旧入力元が所有した曲がIDTに無ければ「欠落候補」として確認を求める |
 | 監査 | 変更案に`TitleChanges`（曲名の変化）と`UncoveredSongs`（入力に無く、所有範囲外のため変更しない有効曲）を追加 | 入力元切替の影響を、反映前に確認するため。どちらも反映では変更しない |
@@ -54,11 +54,20 @@ dotnet run --project tests/IidxMasterAudit -- --db <iidx-progress.db> --fetch
 dotnet run --project tests/IidxMasterAudit -- --db <iidx-progress.db> --input <title.json等を保存したフォルダ>
 ```
 
+## 実DB監査の結果（2026-12-06、利用者環境）
+
+`IidxMasterAudit --fetch`をBeta用マスターDBの複製に対して実行した。IDT 2,714曲（除外1）・17,267譜面、新規72曲。
+
+- 曲名の変化は、主に「主題 副題」の間の空白の有無だけだった。利用者が確認し、実用上支障なしと判断した。
+- 欠落候補は97曲（99譜面）。内訳は†LEGGENDARIA単独エントリー、CS 5th style等の別tag（末尾`5`など）のほか、`almagest`・`pinkrose`・`route80s`・`doitdoit`・`vanessa0`・`photon`など、同名の別tagがある曲。IDTの生成処理（textage_fetcher.py）は、正規化曲名が衝突したとき優先度の低いtagを登録しないことがあるため、これらは配信に含まれない。**確認付き無効化（`confirmMissing`）は、各tagの履歴・alias・難易度表の参照数を監査で確認してから判断する。**参照数は監査ツールの`missingSongsWithReferences`に出す。
+- `LEVEL_SCALE_UNVERIFIED`は2,503譜面。上記の`PreserveExistingLevel`により、既存の検証済みlevelは反映後も残る（`levelsPreservedFromDatabase`）。
+
 ## 検証
 
 - 合成fixture：[IidxDataTableMasterTests](../tests/IIDXProgressDashboard.Tests/Master/IidxDataTableMasterTests.cs)（解析、収録フラグ、旧段階level、除外tag、不正入力の全体拒否、Textageからの切替でのchart_id・履歴保持、所有範囲の引き継ぎと確認付き無効化、フラグ保持、元バイト列の変更耐性、2巡取得、ローカル原本の非変更）。[DatabaseTests](../tests/IIDXProgressDashboard.Tests/DatabaseTests.cs)はv3の版数と、移行後の既存曲のフラグがNULLであることに更新した。
 - 実データ：2026-12-04配信のIDT（2,715曲）とCPI:Next data.js（4,172譜面）を別途スクリプトで突合した。url付き4,088行のtagはすべてIDTに存在し、levelも一致した。url空欄の84行も、同名の他譜面から一意にtagが決まった。
-- **未実施**：この変更は.NET SDKのない環境で作成したため、`dotnet build`と`dotnet test`をまだ実行していない。Windows環境でのビルド・全件テストと、`IidxMasterAudit`による実DBの差分確認が必要。
+- 初回コミット（9b09c85・cf32aed）：利用者のWindows環境で`dotnet test`全558件成功、監査ツールの実行も確認済み。
+- level保持（`PreserveExistingLevel`）と監査の参照数追加は、.NET SDKのない環境で作成したため、ビルド・テストは未実行。
 
 ## 残課題
 

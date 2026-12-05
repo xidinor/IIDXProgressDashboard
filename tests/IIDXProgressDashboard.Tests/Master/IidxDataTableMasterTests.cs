@@ -145,6 +145,23 @@ public sealed class IidxDataTableMasterTests : IDisposable
     }
 
     [Fact]
+    public async Task UnverifiedLevelKeepsExistingVerifiedValueButVerifiedLevelOverwrites()
+    {
+        // Textage直接解析（flagで12段階を確認済み）のlevel=9を持つ状態から、IDTへ切り替える。
+        await Service.ApplyAsync(await Service.PrepareAsync(_ => Task.FromResult(TextageSnapshot("20nov1st", "deeproar"))));
+        Execute("UPDATE charts SET level=3 WHERE tag='deeproar';");
+        var plan = await Service.PrepareIidxDataTableAsync(_ => Task.FromResult(Parse(CsOnly, InfOld)));
+        Assert.True(plan.Charts.Single(c => c.Tag == "20nov1st" && c.Difficulty == "A").PreserveExistingLevel);
+        await Service.ApplyAsync(plan);
+        // AC/INFに無い曲：IDTの値は段階不明なので既存の検証済み値を残す。新規の譜面はNULL。
+        Assert.Equal(9L, Scalar("SELECT level FROM charts WHERE tag='20nov1st' AND play_style='SP' AND difficulty='A';"));
+        Assert.Equal(DBNull.Value, Scalar("SELECT level FROM charts WHERE tag='20nov1st' AND play_style='SP' AND difficulty='H';"));
+        Assert.Equal(370L, Scalar("SELECT total_notes FROM charts WHERE tag='20nov1st' AND play_style='SP' AND difficulty='A';"));
+        // 収録曲：IDTの値で更新する。
+        Assert.Equal(9L, Scalar("SELECT level FROM charts WHERE tag='deeproar' AND play_style='SP' AND difficulty='A';"));
+    }
+
+    [Fact]
     public async Task SourceWithoutAvailabilityDoesNotEraseFlags()
     {
         await Service.ApplyAsync(await Service.PrepareIidxDataTableAsync(_ => Task.FromResult(Parse(InfOld))));

@@ -175,10 +175,11 @@ public sealed class MasterUpdateService
                 Execute(connection, transaction, """
                     INSERT INTO charts(tag,play_style,difficulty,level,total_notes,is_active,created_at,updated_at)
                     VALUES ($tag,$style,$difficulty,$level,$notes,1,$now,$now)
-                    ON CONFLICT(tag,play_style,difficulty) DO UPDATE SET level=excluded.level,
+                    ON CONFLICT(tag,play_style,difficulty) DO UPDATE SET
+                        level=CASE WHEN $preserve=1 THEN COALESCE(excluded.level,charts.level) ELSE excluded.level END,
                         total_notes=excluded.total_notes,is_active=1,updated_at=excluded.updated_at;
                     """, ("$tag", chart.Tag), ("$style", chart.PlayStyle), ("$difficulty", chart.Difficulty),
-                    ("$level", chart.Level), ("$notes", chart.TotalNotes), ("$now", now));
+                    ("$level", chart.Level), ("$notes", chart.TotalNotes), ("$preserve", chart.PreserveExistingLevel ? 1L : 0L), ("$now", now));
                 progress?.Report(++processed);
             }
             if (confirmMissing)

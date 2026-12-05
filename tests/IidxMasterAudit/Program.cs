@@ -47,13 +47,30 @@ try
     var plan = await service.PrepareIidxDataTableAsync(async token =>
         snapshot = fetch ? await provider.FetchAsync(client, token) : await provider.ReadLocalAsync(input!, token));
 
+    // 欠落候補を確認付きで無効化した場合の影響を見るため、tagごとの履歴・alias・難易度表参照数を集計する。
     var titles = new Dictionary<string, string>(StringComparer.Ordinal);
+    var references = new Dictionary<string, (long Plays, long Aliases, long TableEntries)>(StringComparer.Ordinal);
     using (var connection = database.OpenConnection())
     using (var command = connection.CreateCommand())
     {
-        command.CommandText = "SELECT tag,title FROM songs;";
+        command.CommandText = """
+            SELECT s.tag,s.title,
+                (SELECT COUNT(*) FROM play_history h JOIN charts c USING(chart_id) WHERE c.tag=s.tag),
+                (SELECT COUNT(*) FROM song_aliases a WHERE a.tag=s.tag),
+                (SELECT COUNT(*) FROM difficulty_table_entries e JOIN charts c USING(chart_id) WHERE c.tag=s.tag)
+            FROM songs s;
+            """;
         using var reader = command.ExecuteReader();
-        while (reader.Read()) titles[reader.GetString(0)] = reader.GetString(1);
+        while (reader.Read())
+        {
+            titles[reader.GetString(0)] = reader.GetString(1);
+            references[reader.GetString(0)] = (reader.GetInt64(2), reader.GetInt64(3), reader.GetInt64(4));
+        }
+    }
+    object Describe(string tag)
+    {
+        var r = references.GetValueOrDefault(tag);
+        return new { tag, title = titles.GetValueOrDefault(tag), plays = r.Plays, aliases = r.Aliases, tableEntries = r.TableEntries };
     }
     Console.WriteLine(JsonSerializer.Serialize(new
     {
@@ -62,9 +79,11 @@ try
         songs = plan.Songs.Count,
         charts = plan.Charts.Count,
         newSongs = plan.Songs.Count(s => !titles.ContainsKey(s.Tag)),
-        missingSongs = plan.MissingSongs.Select(tag => new { tag, title = titles.GetValueOrDefault(tag) }),
+        missingSongsWithReferences = plan.MissingSongs.Where(tag => references.TryGetValue(tag, out var r) && r.Plays + r.Aliases + r.TableEntries > 0).Select(Describe),
+        missingSongs = plan.MissingSongs.Select(Describe),
         missingCharts = plan.MissingCharts.Count,
-        uncoveredSongs = plan.UncoveredSongs.Select(tag => new { tag, title = titles.GetValueOrDefault(tag) }),
+        uncoveredSongs = plan.UncoveredSongs.Select(Describe),
+        levelsPreservedFromDatabase = plan.Charts.Count(c => c.PreserveExistingLevel),
         titleChanges = plan.TitleChanges,
         diagnostics = snapshot.Diagnostics.GroupBy(d => d.Code).Select(g => new { code = g.Key, count = g.Count(), tags = g.Select(d => d.Tag).Take(20) })
     }, new JsonSerializerOptions { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
