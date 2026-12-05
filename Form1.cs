@@ -54,6 +54,8 @@ public partial class Form1 : Form
         layout.RowStyles.Add(new(SizeType.AutoSize)); layout.RowStyles.Add(new(SizeType.Percent, 100)); layout.RowStyles.Add(new(SizeType.AutoSize));
         var split = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal, Size = new Size(1200, 700), SplitterDistance = 280 };
         ConfigureGrid(dgvStats); dgvStats.Dock = DockStyle.Fill;
+        // 見出しの文字色（選択中のPred種類）を反映するため、OSの見出しスタイルを使わない。
+        chartsGrid.EnableHeadersVisualStyles = false;
         split.Panel1.Controls.Add(dgvStats); split.Panel2.Controls.Add(chartsGrid);
         layout.Controls.Add(toolbar, 0, 0); layout.Controls.Add(split, 0, 1); layout.Controls.Add(status, 0, 2); Controls.Add(layout);
         foreach (var box in new[] { cmbPredKind, bandWidth, platform })
@@ -190,6 +192,9 @@ public partial class Form1 : Form
         RenderCharts();
     }
 
+    // 譜面一覧のPred E/N/H列の先頭位置。PredKindの順（Easy, Normal, Hard）に並べる。
+    private const int PredColumn = 3;
+
     private PredBand? CurrentBand => bands.FirstOrDefault(b => selectedMissingBand ? b.Lower is null : b.Lower is not null && b.Lower == selectedBand);
 
     private void RenderCharts()
@@ -202,8 +207,7 @@ public partial class Form1 : Form
         }
         long? selectedId = (chartsGrid.CurrentRow?.Tag as ChartView)?.ChartId;
         chartsGrid.Columns.Clear();
-        var kindName = PredBands.KindName(Kind);
-        foreach (var name in new[] { "曲名（クリックで履歴）", "譜面", "☆", $"Pred {kindName}", "Pred E", "Pred N", "Pred H", "収録",
+        foreach (var name in new[] { "曲名（クリックで履歴）", "譜面", "☆", "Pred E", "Pred N", "Pred H", "収録",
                      "直近ランプ", "直近スコア", "直近BP", "回数", "最高スコア", "最小BP", "最終プレイ", "状態" })
             chartsGrid.Columns.Add(name, name);
         var band = CurrentBand;
@@ -217,14 +221,20 @@ public partial class Form1 : Form
             var latest = chart.Latest;
             var pred = chart.Pred;
             var row = chartsGrid.Rows[chartsGrid.Rows.Add(chart.Title, chart.Style + chart.Difficulty, chart.Level,
-                pred?.Get(Kind), pred?.Easy, pred?.Normal, pred?.Hard, pred?.Platforms ?? "Pred対象外",
+                pred?.Easy, pred?.Normal, pred?.Hard, pred?.Platforms ?? "Pred対象外",
                 DisplayValues.Lamp(latest?.Lamp), latest?.Score, latest?.MissCount, chart.History.Count, chart.BestScore, chart.MinimumBp,
                 latest?.LocalDate, (chart.Active ? "" : "非アクティブ / ") + (chart.Notes is null or <= 0 ? "マスターデータ不完全" : "通常"))];
             row.Tag = chart;
             row.Cells[0].Style.ForeColor = Color.RoyalBlue;
             if (chart.ChartId == selectedId) chartsGrid.CurrentCell = row.Cells[0];
         }
-        foreach (var index in new[] { 3, 4, 5, 6 }) chartsGrid.Columns[index].DefaultCellStyle.Format = "0.00";
+        // 選択中のPred種類は列を増やさず、E/N/Hの見出しを曲名と同じ色にして示す。
+        foreach (var kind in Enum.GetValues<PredKind>())
+        {
+            var column = chartsGrid.Columns[PredColumn + (int)kind];
+            column.DefaultCellStyle.Format = "0.00";
+            column.HeaderCell.Style.ForeColor = kind == Kind ? Color.RoyalBlue : SystemColors.ControlText;
+        }
         var predText = snapshot.PredImport is { } import
             ? $"Pred：取込#{import.ImportRunId}（{LocalTime(import.CompletedAt)}）"
             : "Pred未取込（--import-pred で取り込んでください）";
