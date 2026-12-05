@@ -60,6 +60,8 @@ dotnet run --project tests/IidxMasterAudit -- --db <iidx-progress.db> --input <t
 
 - 曲名の変化は、主に「主題 副題」の間の空白の有無だけだった。利用者が確認し、実用上支障なしと判断した。
 - 欠落候補は97曲（99譜面）。内訳は†LEGGENDARIA単独エントリー、CS 5th style等の別tag（末尾`5`など）のほか、`almagest`・`pinkrose`・`route80s`・`doitdoit`・`vanessa0`・`photon`など、同名の別tagがある曲。IDTの生成処理（textage_fetcher.py）は、正規化曲名が衝突したとき優先度の低いtagを登録しないことがあるため、これらは配信に含まれない。**確認付き無効化（`confirmMissing`）は、各tagの履歴・alias・難易度表の参照数を監査で確認してから判断する。**参照数は監査ツールの`missingSongsWithReferences`に出す。
+- 2回目の監査（level保持・参照数追加後）：`levelsPreservedFromDatabase`=2,503。欠落候補のうち履歴を持つのは5曲（`concertd` 2件、`doitdoit` 4件、`lights` 1件、`loveterc` 14件、`route80s` 1件）で、alias・難易度表の参照はない。利用者がRemyWikiで確認した結果、これらは過去の譜面変更（DPのみ／SPのみの難易度変更、譜面差し替え、その組合せ）による旧譜面のtagだった。IDTにはそれぞれ同名の現行tag（`concert`、`doit_emp`、`lightscs`、`loveter`、`r80s_emp`。いずれもAC/INF収録）がある。
+- ChartResolverは非アクティブ譜面も過去履歴の候補に含めるため、旧tagを無効化しても既存履歴と照合結果は変わらない。旧譜面の正当な履歴か誤照合かは、監査ツールの`missingSongPlayChecks`（記録時level/Notesと旧tag・現行tagの比較）で判定する。
 - `LEVEL_SCALE_UNVERIFIED`は2,503譜面。上記の`PreserveExistingLevel`により、既存の検証済みlevelは反映後も残る（`levelsPreservedFromDatabase`）。
 
 ## 検証
