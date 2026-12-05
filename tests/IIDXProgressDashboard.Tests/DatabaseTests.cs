@@ -22,7 +22,7 @@ public sealed class DatabaseTests : IDisposable
         Assert.Equal(1L, Scalar(reopened, "PRAGMA foreign_keys;"));
         Assert.Equal(1L, Scalar(reopened, "SELECT COUNT(*) FROM schema_migrations WHERE version=1;"));
         Assert.Equal(11L, Scalar(reopened, "SELECT COUNT(*) FROM sqlite_schema WHERE type='table';"));
-        Assert.Equal(2L, Scalar(reopened, "SELECT COUNT(*) FROM schema_migrations;"));
+        Assert.Equal(3L, Scalar(reopened, "SELECT COUNT(*) FROM schema_migrations;"));
         Assert.Equal(2L, Scalar(reopened, "SELECT COUNT(*) FROM play_history;"));
         Assert.Equal(1L, Scalar(reopened, "SELECT COUNT(*) FROM play_history WHERE miss_count IS NULL;"));
         Assert.Equal(1L, Scalar(reopened, "SELECT COUNT(*) FROM play_history WHERE miss_count=0;"));
@@ -120,7 +120,7 @@ public sealed class DatabaseTests : IDisposable
         // 失敗原因を除去すると、同じ接続で初期化をやり直せることを確認する。
         Execute(connection, "DROP VIEW temp.songs;");
         new MigrationRunner().Run(connection);
-        Assert.Equal(2L, Scalar(connection, "SELECT COUNT(*) FROM schema_migrations;"));
+        Assert.Equal(3L, Scalar(connection, "SELECT COUNT(*) FROM schema_migrations;"));
     }
 
     [Theory]
@@ -134,7 +134,7 @@ public sealed class DatabaseTests : IDisposable
         Seed(connection);
         new MigrationRunner().Run(connection);
         new MigrationRunner().Run(connection);
-        Assert.Equal(2L, Scalar(connection, "SELECT MAX(version) FROM schema_migrations;"));
+        Assert.Equal(3L, Scalar(connection, "SELECT MAX(version) FROM schema_migrations;"));
         Assert.Equal(2L, Scalar(connection, "SELECT COUNT(*) FROM play_history WHERE chart_id=1;"));
         var backupPath = Assert.Single(Directory.GetFiles(directory, "*.bak"));
         using var backup = new SqliteConnection($"Data Source={backupPath};Mode=ReadOnly;Pooling=False");
@@ -142,6 +142,9 @@ public sealed class DatabaseTests : IDisposable
         Assert.Equal(1L, Scalar(backup, "SELECT MAX(version) FROM schema_migrations;"));
         Assert.Equal(2L, Scalar(backup, "SELECT COUNT(*) FROM play_history;"));
         Assert.Equal(0L, Scalar(backup, "SELECT COUNT(*) FROM sqlite_schema WHERE name='external_song_ids';"));
+        // v3の収録フラグ列は既存曲をNULL（未取得）のまま追加し、0（未収録）と区別する。
+        Assert.Equal(0L, Scalar(connection, "SELECT COUNT(*) FROM songs WHERE in_ac IS NOT NULL OR in_inf IS NOT NULL;"));
+        Assert.Equal(0L, Scalar(backup, "SELECT COUNT(*) FROM pragma_table_info('songs') WHERE name IN ('in_ac','in_inf');"));
         Assert.Equal("ok", Scalar(backup, "PRAGMA integrity_check;"));
         Assert.Null(Scalar(connection, "PRAGMA foreign_key_check;"));
     }
@@ -160,7 +163,7 @@ public sealed class DatabaseTests : IDisposable
         Assert.Single(Directory.GetFiles(directory, "*.bak"));
         Execute(connection, "DROP TRIGGER temp.fail_version;");
         new MigrationRunner().Run(connection);
-        Assert.Equal(2L, Scalar(connection, "SELECT MAX(version) FROM schema_migrations;"));
+        Assert.Equal(3L, Scalar(connection, "SELECT MAX(version) FROM schema_migrations;"));
     }
 
     [Theory]
